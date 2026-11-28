@@ -4,7 +4,6 @@ Host 1001 in the AWS fixture is an EC2 instance in vpc-0123abcd, reported at 10.
 in the documented shape of the host asset search.
 """
 
-import json
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +14,7 @@ import tap_plugin.computing_core.models  # noqa: F401 — trigger model registra
 import tap_plugin.qualys.models  # noqa: F401 — trigger model registration
 from tap_plugin.computing_core import key_dimensions
 from tap_plugin.qualys import shared_host
-from tap_plugin.qualys.collectors import qualys_collector
+from tap_plugin.qualys.tests import runconfig
 from tap_plugin.qualys.models import QualysScanRun
 from tap_plugin.qualys.tests.test_qualys_aws import _page as aws_page
 from tap_plugin.qualys.tests.test_qualys_collector import HOST, KEY, PASSWORD, _collector, no_sockets  # noqa: F401
@@ -49,8 +48,7 @@ def _secrets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, networks: dict[str
                             "sources": {"tags": False, "host_assets": True}}
     if networks is not None:
         data["networks"] = networks
-    (tmp_path / "acme.secret.json").write_text(json.dumps({"scope": "qualys", "key": "acme", "kind": "qualys_api_credential", "description": "test", "data": data}))
-    monkeypatch.setattr(qualys_collector.secrets_root, "resolve", lambda: tmp_path)
+    runconfig.install(monkeypatch, data)
 
 
 def _run(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -120,7 +120,7 @@ def no_sockets(monkeypatch: pytest.MonkeyPatch) -> None:
 def secrets(tmp_path: Path) -> Path:
     root = tmp_path / "secrets"
     root.mkdir()
-    data = {"api_host": HOST, "subscription": "acme-prod", "username": USER, "password": PASSWORD}
+    data = {"api_host": HOST, "username": USER, "password": PASSWORD}
     (root / "acme.secret.json").write_text(json.dumps({"scope": "qualys", "key": "acme", "kind": "qualys_api_credential", "description": "test envelope", "data": data}))
     return root
 

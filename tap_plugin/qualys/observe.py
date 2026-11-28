@@ -295,9 +295,9 @@ def _flagged(page: DetectionPage) -> set[tuple[str, str]]:
     }
 
 
-def plan(credential: Credential) -> list[str]:
+def plan(credential: Credential, standing_scope: dict[str, list[int]] | None = None) -> list[str]:
     """The reads in order, as operation paths and parameter names; printed by ``--dry-run``, never a host."""
-    scope = ", ".join(sorted(credential.standing_scope)) or "none"
+    scope = ", ".join(sorted(standing_scope or {})) or "none"
     return [
         f"probe: GET {DETECTION_PATH} with every detection-read parameter, truncation_limit=1, standing scope: {scope}",
         f"detections: GET {DETECTION_PATH}, one page of up to {live.TRUNCATION_LIMIT} hosts, same parameters",
@@ -308,11 +308,17 @@ def plan(credential: Credential) -> list[str]:
     ]
 
 
-def run_reads(credential: Credential, client: ReadOnlyClient, anonymous: ReadOnlyClient, recorder: Recorder) -> Observation:
-    """Every read, in the documented order. A failed read is a step outcome, never an exception."""
+def run_reads(
+    credential: Credential, client: ReadOnlyClient, anonymous: ReadOnlyClient, recorder: Recorder, standing_scope: dict[str, list[int]] | None = None
+) -> Observation:
+    """Every read, in the documented order. A failed read is a step outcome, never an exception.
+
+    The standing scope is the command's own (``--asset-group-ids`` / ``--tag-ids``): an envelope holds only the
+    login, and a run configuration's scope is a grid setting a host tool does not read.
+    """
     obs = Observation()
     get = _bounded(client, recorder)
-    root, scope = client.root, credential.standing_scope
+    root, scope = client.root, dict(standing_scope or {})
 
     obs.probe = _read_detection(obs, get, live.detection_url(root, scope, None, limit=1), "probe")
     if obs.probe is not None:
@@ -612,6 +618,17 @@ def report(credential: Credential, directory: Path, obs: Observation, recorder: 
         print(f"  {entry_id:<36} {outcome:<13} {safe(detail, 160)}", file=out)
 
 
+def _ids(text: str) -> list[int]:
+    """A comma-separated list of positive ids, for argparse."""
+    try:
+        ids = sorted({int(part) for part in text.split(",") if part.strip()})
+    except ValueError:
+        raise argparse.ArgumentTypeError("ids must be positive integers, comma-separated") from None
+    if not ids or ids[0] < 1:
+        raise argparse.ArgumentTypeError("ids must be positive integers, comma-separated")
+    return ids
+
+
 def main(argv: list[str] | None = None, *, out: TextIO = sys.stdout, adapter: HTTPAdapter | None = None, now: datetime | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m tap_plugin.qualys.observe", description="Record what one Qualys subscription returns (read-only).")
     which = parser.add_mutually_exclusive_group(required=True)
@@ -620,7 +637,11 @@ def main(argv: list[str] | None = None, *, out: TextIO = sys.stdout, adapter: HT
     parser.add_argument("--dry-run", action="store_true", help="print the reads in order; sends nothing")
     parser.add_argument("--out", type=Path, default=DEFAULT_BASE, help="private directory for recordings (outside any repository)")
     parser.add_argument("--secrets-root", type=Path, default=None, help="the secrets root; defaults as for any host tool")
+    narrow = parser.add_mutually_exclusive_group()
+    narrow.add_argument("--asset-group-ids", type=_ids, default=None, help="comma-separated asset group ids to scope the reads to")
+    narrow.add_argument("--tag-ids", type=_ids, default=None, help="comma-separated tag ids to scope the reads to")
     args = parser.parse_args(argv)
+    standing_scope = {"asset_group_ids": args.asset_group_ids} if args.asset_group_ids else {"tag_ids": args.tag_ids} if args.tag_ids else {}
 
     usable, refused = discover(secrets_root.for_host_tool(args.secrets_root))
     if args.list:
@@ -642,7 +663,7 @@ def main(argv: list[str] | None = None, *, out: TextIO = sys.stdout, adapter: HT
 
     if args.dry_run:
         print(f"qualys observe · {credential.qualified} · dry run, nothing sent", file=out)
-        for number, line in enumerate(plan(credential), 1):
+        for number, line in enumerate(plan(credential, standing_scope), 1):
             print(f"  {number}. {line}", file=out)
         return 0
 
@@ -657,7 +678,7 @@ def main(argv: list[str] | None = None, *, out: TextIO = sys.stdout, adapter: HT
         # No transient retries: the command records what Qualys answered, and a retry would hide the first answer.
         client = ReadOnlyClient(credential.api_host, username, password, ca_bundle=credential.ca_bundle, adapter=adapter, observer=recorder, retry_transient=False)
         anonymous = ReadOnlyClient.anonymous(credential.api_host, ca_bundle=credential.ca_bundle, adapter=adapter, observer=recorder, retry_transient=False)
-        obs = run_reads(credential, client, anonymous, recorder)
+        obs = run_reads(credential, client, anonymous, recorder, standing_scope)
     finally:
         directory.close()
     report(credential, directory.path, obs, recorder, out)

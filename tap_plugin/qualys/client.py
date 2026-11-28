@@ -301,6 +301,21 @@ class Exchange:
 
 Observer = Callable[[Exchange], None]
 
+#: Qualys's optional account header, ``Qualys:<POD_ID>:<SUB_UUID>:<USER_UUID>``, which Qualys Support enables
+#: per subscription (docs.qualys.com, "Tracking API usage by user").
+_POWERED_BY = re.compile(r"^Qualys:([A-Za-z0-9_.-]+):([0-9A-Fa-f-]{8,64}):([0-9A-Fa-f-]{8,64})$")
+
+
+def account_identity(powered_by: str | None) -> str | None:
+    """The subscription an X-Powered-By header names, as ``<POD_ID>:<SUB_UUID>``; None when absent or not that shape.
+
+    The user part is left out: the account is the subscription, and another user of the same subscription is
+    the same account.
+    """
+    match = _POWERED_BY.match((powered_by or "").strip())
+    return f"{match.group(1)}:{match.group(2).lower()}" if match else None
+
+
 _RECORDED = re.compile(r"^x-(ratelimit|concurrency-?limit)-", re.I)
 
 
@@ -334,6 +349,9 @@ class ReadOnlyClient:
         self._abandoned: _Attempt | None = None
         # Calls are serial: one request (and its throttling waits) at a time, whatever the caller's threads do.
         self._lock = threading.Lock()
+        #: The X-Powered-By header of the first 200 this client read, or None when Qualys sent none
+        #: (req-qualys-run-configuration-5): it names the subscription the credential reached.
+        self.powered_by: str | None = None
 
     def _new_session(self) -> _GuardedSession:
         # Without an injected adapter (every production caller), the session builds its own HTTPAdapter, so a
@@ -428,6 +446,8 @@ class ReadOnlyClient:
                 assert raw is not None
                 headers = {k: v for k, v in raw.headers.items() if _RECORDED.match(k)}
                 if raw.status_code == 200:
+                    if self.powered_by is None:
+                        self.powered_by = raw.headers.get("X-Powered-By") or None
                     return Response(url=url, status=200, body=outcome.body, headers=headers, waits=attempt)
                 if raw.status_code == 409 and (code := _return_code(outcome.body)) in THROTTLE_CODES:
                     wait = _wait_seconds(raw.headers)

@@ -4,7 +4,6 @@ Host 1001 in the assembled fixture is an EC2 instance. The asset records are syn
 of the host asset search.
 """
 
-import json
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +18,7 @@ from tap_grid.services import create_node
 from tap_plugin.computing_core import key_dimensions
 
 from tap_plugin.qualys import shared_host
-from tap_plugin.qualys.collectors import qualys_collector
+from tap_plugin.qualys.tests import runconfig
 from tap_plugin.qualys.tests.test_qualys_aws import _page as aws_page
 from tap_plugin.qualys.tests.test_qualys_collector import HOST, PASSWORD, _collector, no_sockets  # noqa: F401
 from tap_plugin.qualys.tests.test_qualys_host_assets import AssetRouter
@@ -42,8 +41,7 @@ def _assets(body: str) -> bytes:
 def secrets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     data: dict[str, Any] = {"api_host": HOST, "subscription": "acme-prod", "username": "acme_ro", "password": PASSWORD,
                             "sources": {"tags": False, "host_assets": True}}
-    (tmp_path / "acme.secret.json").write_text(json.dumps({"scope": "qualys", "key": "acme", "kind": "qualys_api_credential", "description": "test", "data": data}))
-    monkeypatch.setattr(qualys_collector.secrets_root, "resolve", lambda: tmp_path)
+    runconfig.install(monkeypatch, data)
 
 
 def _run(monkeypatch: pytest.MonkeyPatch, body: str = INTERFACES) -> None:

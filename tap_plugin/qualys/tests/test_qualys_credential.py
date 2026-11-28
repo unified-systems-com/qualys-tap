@@ -1,4 +1,4 @@
-"""The credential envelope (req-qualys-connection).
+"""The credential envelope and the run configuration's settings (req-qualys-connection, req-qualys-run-configuration).
 
 Envelopes are written into a private temporary secrets root per test; ``~/tap-secrets`` is never touched.
 Test passwords are assembled at run time so no credential-shaped literal sits in the tree.
@@ -19,7 +19,7 @@ HOST = "https://qualysapi.qg2.apps.qualys.com"
 
 
 def _data(**overrides: Any) -> dict[str, Any]:
-    data: dict[str, Any] = {"api_host": HOST, "subscription": "acme-prod", "username": USER, "password": PASSWORD}
+    data: dict[str, Any] = {"api_host": HOST, "username": USER, "password": PASSWORD}
     data.update(overrides)
     return {k: v for k, v in data.items() if v is not None}
 
@@ -41,26 +41,15 @@ class TestValid:
     def test_canonical_host_and_key(self, tmp_path: Path) -> None:
         _write(tmp_path, "acme", _data(api_host="HTTPS://QualysAPI.qg2.apps.qualys.com/"))
         c = _one(tmp_path)
-        assert c.api_host == HOST and c.label == "acme-prod" and c.key == subscription_key(HOST, "acme-prod")
-        assert c.basic == (USER, PASSWORD) and c.ca_bundle is None and c.standing_scope == {}
+        assert c.api_host == HOST and c.basic == (USER, PASSWORD) and c.ca_bundle is None
 
-    def test_two_spellings_give_one_key(self, tmp_path: Path) -> None:
-        a = tmp_path / "a"
-        b = tmp_path / "b"
-        a.mkdir()
-        b.mkdir()
-        _write(a, "x", _data())
-        _write(b, "x", _data(api_host="https://QUALYSAPI.QG2.APPS.QUALYS.COM"))
-        assert _one(a).key == _one(b).key
+    def test_ca_bundle(self, tmp_path: Path) -> None:
+        _write(tmp_path, "acme", _data(ca_bundle="/etc/ssl/qualys.pem"))
+        assert _one(tmp_path).ca_bundle == "/etc/ssl/qualys.pem"
 
-    def test_scope_and_ca_bundle(self, tmp_path: Path) -> None:
-        _write(tmp_path, "acme", _data(scope={"tag_ids": [9, 3]}, ca_bundle="/etc/ssl/qualys.pem"))
-        c = _one(tmp_path)
-        assert c.standing_scope == {"tag_ids": [3, 9]} and c.ca_bundle == "/etc/ssl/qualys.pem"
-        # A caller changing what it was handed changes nothing the credential holds.
-        c.standing_scope["tag_ids"].append(99)
-        c.standing_scope.clear()
-        assert c.standing_scope == {"tag_ids": [3, 9]}
+    def test_a_resolved_secret_builds_the_same_credential(self, tmp_path: Path) -> None:
+        _write(tmp_path, "acme", _data())
+        assert cred.credential_from_secret("qualys:acme", "qualys_api_credential", _data()) == _one(tmp_path)
 
     def test_other_scopes_and_examples_are_ignored(self, tmp_path: Path) -> None:
         _write(tmp_path, "gh", {"token": "x"}, scope="github_core", kind="github_pat")
@@ -81,8 +70,9 @@ class TestRefused:
 
     @pytest.mark.parametrize(
         "data",
-        [_data(extra="x"), _data(password=None), _data(scope={"asset_group_ids": [1], "tag_ids": [2]}), _data(scope={"tag_ids": []}),
-         _data(ca_bundle="relative.pem"), _data(subscription="has space")],
+        # A run setting in the envelope is refused: it belongs to the run configuration (req-qualys-run-configuration).
+        [_data(extra="x"), _data(password=None), _data(ca_bundle="relative.pem"), _data(subscription="acme-prod"),
+         _data(scope={"tag_ids": [2]}), _data(sources={"tags": False})],
     )
     def test_strict_schema(self, tmp_path: Path, data: dict[str, Any]) -> None:
         _write(tmp_path, "acme", data)
@@ -91,16 +81,9 @@ class TestRefused:
 
     def test_wrong_kind_fails_only_itself(self, tmp_path: Path) -> None:
         _write(tmp_path, "bad", _data(), kind="github_pat")
-        _write(tmp_path, "good", _data(subscription="other"))
+        _write(tmp_path, "good", _data())
         usable, (error,) = cred.discover(tmp_path)
         assert [c.qualified for c in usable] == ["qualys:good"] and error.qualified == "qualys:bad" and "kind" in error.reason
-
-    def test_two_envelopes_one_subscription_are_both_refused(self, tmp_path: Path) -> None:
-        _write(tmp_path, "one", _data())
-        _write(tmp_path, "two", _data(api_host="https://QUALYSAPI.qg2.apps.qualys.com"))
-        usable, errors = cred.discover(tmp_path)
-        assert usable == [] and sorted(e.qualified for e in errors) == ["qualys:one", "qualys:two"]
-        assert all("qualys:one and qualys:two" in e.reason for e in errors)
 
     def test_an_unreadable_envelope_is_reported_not_skipped(self, tmp_path: Path) -> None:
         (tmp_path / "acme.secret.json").write_text('{"scope": "qualys", "key": "acme", "data": {"password": "' + PASSWORD + '"')
@@ -140,16 +123,78 @@ class TestNeverEchoed:
         assert PASSWORD not in str(error)
 
 
-def test_every_schema_field_is_described() -> None:
-    schema = json.loads(cred.SCHEMA_PATH.read_text())
+def _settings(**overrides: Any) -> dict[str, Any]:
+    settings: dict[str, Any] = {
+        "subscription": "acme-prod",
+        "scope": {"by": "all"},
+        "sources": {"detections": True, "knowledgebase": True, "tags": True, "host_assets": False},
+        "integrations": {"aws": False},
+        "networks": {"mode": "none"},
+    }
+    settings.update(overrides)
+    return {k: v for k, v in settings.items() if v is not None}
+
+
+@pytest.mark.spec("req-qualys-run-configuration-2")
+class TestSettings:
+    def test_the_label_and_the_credential_host_key_the_subscription(self) -> None:
+        sub = cred.subscription_from_settings(_settings(), HOST)
+        assert sub.label == "acme-prod" and sub.key == subscription_key(HOST, "acme-prod")
+        assert sub.standing_scope == {} and sub.networks is None and sub.integrations == {"aws": False}
+
+    def test_two_host_spellings_give_one_key(self) -> None:
+        assert cred.subscription_from_settings(_settings(), HOST).key == cred.subscription_from_settings(_settings(), "https://qualysapi.qg2.apps.qualys.com").key
+
+    @pytest.mark.parametrize(("scope", "standing"), [({"by": "tags", "tag_ids": [9, 3]}, {"tag_ids": [3, 9]}), ({"by": "asset_groups", "asset_group_ids": [4]}, {"asset_group_ids": [4]})])
+    def test_scope(self, scope: dict[str, Any], standing: dict[str, list[int]]) -> None:
+        sub = cred.subscription_from_settings(_settings(scope=scope), HOST)
+        assert sub.standing_scope == standing
+        # A caller changing what it was handed changes nothing the settings hold.
+        sub.standing_scope.clear()
+        assert sub.standing_scope == standing
+
+    def test_declared_networks(self) -> None:
+        networks = {"mode": "declared", "default": "corp", "vpcs": {"vpc-0123456789abcdef0": "prod"}}
+        assert cred.subscription_from_settings(_settings(networks=networks), HOST).networks == {"default": "corp", "vpcs": {"vpc-0123456789abcdef0": "prod"}}
+
+    @pytest.mark.parametrize(
+        "settings",
+        [
+            # Every setting is required: nothing is inferred from absence (explicit over silent defaults).
+            _settings(subscription=None), _settings(scope=None), _settings(sources=None), _settings(integrations=None), _settings(networks=None),
+            _settings(sources={"detections": True}), _settings(integrations={}), _settings(scope={}), _settings(scope={"by": "tags"}),
+            _settings(scope={"by": "tags", "tag_ids": []}), _settings(networks={"mode": "declared"}), _settings(subscription="has space"),
+            _settings(extra="x"),
+        ],
+    )
+    def test_strict_schema(self, settings: dict[str, Any]) -> None:
+        with pytest.raises(cred.SettingsError, match="settings do not match"):
+            cred.subscription_from_settings(settings, HOST)
+
+    def test_every_source_off_is_refused(self) -> None:
+        with pytest.raises(cred.SettingsError, match="nothing to read"):
+            cred.subscription_from_settings(_settings(sources=dict.fromkeys(cred.SOURCES, False)), HOST)
+
+
+@pytest.mark.parametrize("path", [cred.SCHEMA_PATH, cred.SETTINGS_SCHEMA_PATH])
+def test_every_schema_field_is_described(path: Path) -> None:
+    schema = json.loads(path.read_text())
     assert schema["description"] and schema["additionalProperties"] is False
 
     def walk(node: dict[str, Any], where: str) -> None:
+        for i, option in enumerate(node.get("oneOf", [])):
+            walk(option, f"{where}.oneOf[{i}]")
         for name, sub in node.get("properties", {}).items():
-            assert sub.get("description"), f"{where}.{name}"
+            assert sub.get("description") or "oneOf" in sub, f"{where}.{name}"
             walk(sub, f"{where}.{name}")
 
     walk(schema, "data")
+
+
+def test_the_liveness_fields_are_not_masked() -> None:
+    # The API host and CA bundle are what a liveness check needs; the masker leaves only these readable.
+    props = json.loads(cred.SCHEMA_PATH.read_text())["properties"]
+    assert {name for name, sub in props.items() if sub.get("x-tap-secret") is False} == {"api_host", "ca_bundle"}
 
 
 def test_the_example_template_validates() -> None:

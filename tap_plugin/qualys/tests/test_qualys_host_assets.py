@@ -2,7 +2,6 @@
 (req-qualys-transport-8). The fixture is synthetic, built from Qualys's documented response shape.
 """
 
-import json
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -16,7 +15,7 @@ import tap_plugin.qualys.models  # noqa: F401 — trigger model registration
 from django.apps import apps
 from tap_plugin.qualys import live
 from tap_plugin.qualys.client import HOST_ASSET_SEARCH_PATH, TransportRefused, host_asset_search_body
-from tap_plugin.qualys.collectors import qualys_collector
+from tap_plugin.qualys.tests import runconfig
 from tap_plugin.qualys.models import QualysHost, QualysScanRun
 from tap_plugin.qualys.parse import PageRefused, parse_host_asset_page
 from tap_plugin.qualys.tests.test_qualys_aws import _page as aws_page
@@ -51,9 +50,7 @@ def secrets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
                                 "sources": {"tags": False, **({"host_assets": True} if sources is None else sources)}}
         if integrations is not None:
             data["integrations"] = integrations
-        (tmp_path / "acme.secret.json").write_text(json.dumps({"scope": "qualys", "key": "acme", "kind": "qualys_api_credential", "description": "test", "data": data}))
-
-    monkeypatch.setattr(qualys_collector.secrets_root, "resolve", lambda: tmp_path)
+        runconfig.install(monkeypatch, data)
     write()
     return write
 

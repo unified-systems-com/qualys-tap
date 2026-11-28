@@ -1,9 +1,11 @@
-"""The Qualys credential envelope: validation, canonical identity, discovery (req-qualys-connection).
+"""The Qualys credential envelope and run settings: validation, canonical identity, discovery.
 
-One envelope per Qualys subscription, scope ``qualys``, kind ``qualys_api_credential``. This module is the
+A qualys run reads one run configuration (req-qualys-run-configuration): its settings say which subscription,
+what is in scope, what a run reads and what it may write; its ``secret_ref`` names one envelope of scope ``qualys``
+and kind ``qualys_api_credential``, which holds only the login and what a liveness check needs to reach it (the
+API host and CA bundle) (req-qualys-connection, req-tap-cares-runconfig-credential). This module is the
 consumer-side check the secrets spec leaves to the consumer (``req-tap-cares-secrets-validation``): it validates
-``data`` against the plugin's own schema, derives the canonical API host and the subscription key, and finds
-every envelope in the scope.
+each against the plugin's own schema and derives the canonical API host and the subscription key.
 
 These credentials have no scannable shape (a Qualys user name carries a subscription prefix but no issuer
 marker, and the password is free text), so no ``CredentialPattern`` is added; protection rests on the envelope
@@ -14,6 +16,7 @@ layer, the leak guard, ``.gitignore`` and redaction (req-qualys-connection-6). S
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
+from collections.abc import Mapping
 from typing import Any
 
 import jsonschema
@@ -25,12 +28,17 @@ from tap.secret_naming import SECRET_EXAMPLE_SUFFIX, SECRET_SUFFIX
 SCOPE = "qualys"
 KIND = "qualys_api_credential"
 SCHEMA_PATH = Path(__file__).resolve().parent / "schemas" / "qualys_api_credential.schema.json"
-#: The kinds of Qualys data a run can read, each on unless the envelope switches it off (req-qualys-sources).
+SETTINGS_SCHEMA_PATH = Path(__file__).resolve().parent / "schemas" / "qualys_run_configuration.schema.json"
+#: The kinds of Qualys data a run can read, each declared on or off in the settings (req-qualys-sources).
 SOURCES = ("detections", "knowledgebase", "tags", "host_assets")
-#: Each source's default: on, except host assets, which need Asset Management's "Read Asset" permission as well.
-SOURCE_DEFAULTS = {"detections": True, "knowledgebase": True, "tags": True, "host_assets": False}
-#: What a run may write beyond Qualys's own types, each off unless the envelope turns it on (req-qualys-aws).
+#: What a run may write beyond Qualys's own types, each declared on or off in the settings (req-qualys-aws).
 INTEGRATIONS = ("aws",)
+#: The settings' scope choice -> the standing-scope kind it fills ("all" fills none).
+_SCOPE_BY = {"all": None, "asset_groups": "asset_group_ids", "tags": "tag_ids"}
+
+
+class SettingsError(Exception):
+    """A run configuration's settings cannot be used. The message names where, never a value."""
 
 
 class CredentialError(Exception):
@@ -44,22 +52,33 @@ class CredentialError(Exception):
 
 @dataclass(frozen=True)
 class Credential:
-    """One validated Qualys subscription. ``repr`` names the envelope and host, never the user or password."""
+    """One validated login. ``repr`` names the envelope and host, never the user or password."""
 
     qualified: str
     api_host: str
-    label: str
-    key: str
     ca_bundle: str | None
-    _scope: tuple[tuple[str, tuple[int, ...]], ...]
-    _sources: tuple[tuple[str, bool], ...]
-    _integrations: tuple[tuple[str, bool], ...]
-    _networks: tuple[str, tuple[tuple[str, str], ...]] | None
     _username: str = field(repr=False)
     _password: str = field(repr=False)
 
     def __repr__(self) -> str:
-        return f"Credential(qualified={self.qualified!r}, api_host={self.api_host!r}, label={self.label!r})"
+        return f"Credential(qualified={self.qualified!r}, api_host={self.api_host!r})"
+
+    @property
+    def basic(self) -> tuple[str, str]:
+        """(user, password) for HTTP Basic auth; the only way the material leaves this object."""
+        return self._username, self._password
+
+
+@dataclass(frozen=True)
+class Subscription:
+    """One run configuration's validated settings, keyed against its credential's API host."""
+
+    label: str
+    key: str
+    _scope: tuple[tuple[str, tuple[int, ...]], ...]
+    _sources: tuple[tuple[str, bool], ...]
+    _integrations: tuple[tuple[str, bool], ...]
+    _networks: tuple[str, tuple[tuple[str, str], ...]] | None
 
     @property
     def standing_scope(self) -> dict[str, list[int]]:
@@ -73,7 +92,7 @@ class Credential:
 
     @property
     def integrations(self) -> dict[str, bool]:
-        """Each integration in ``INTEGRATIONS``, on or off (all off unless set), as a fresh copy each time."""
+        """Each integration in ``INTEGRATIONS``, on or off, as a fresh copy each time."""
         return dict(self._integrations)
 
     @property
@@ -84,14 +103,15 @@ class Credential:
         default, vpcs = self._networks
         return {"default": default, "vpcs": dict(vpcs)}
 
-    @property
-    def basic(self) -> tuple[str, str]:
-        """(user, password) for HTTP Basic auth; the only way the material leaves this object."""
-        return self._username, self._password
 
-
-def _schema() -> dict[str, Any]:
+def credential_schema() -> dict[str, Any]:
+    """The envelope's data schema (the collector's SECRET_KINDS entry), freshly loaded."""
     return json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+
+
+def settings_schema() -> dict[str, Any]:
+    """The run configuration's settings schema (the collector's CONFIG_SCHEMA), freshly loaded."""
+    return json.loads(SETTINGS_SCHEMA_PATH.read_text(encoding="utf-8"))
 
 
 def _schema_reason(exc: jsonschema.ValidationError) -> str:
@@ -105,14 +125,22 @@ def credential_from_envelope(envelope: SecretEnvelope) -> Credential:
 
     Raises CredentialError naming ``qualys:<key>`` and a reason. The reason never contains a value.
     """
-    qualified = envelope.qualified
-    if envelope.scope != SCOPE:
+    return _credential(envelope.qualified, envelope.scope, envelope.kind, envelope.data)
+
+
+def credential_from_secret(qualified: str, kind: str, data: Mapping[str, Any]) -> Credential:
+    """Validate a resolved secret (``tap_cares.secrets.registry.resolve_secret``) and build its Credential."""
+    return _credential(qualified, qualified.partition(":")[0], kind, data)
+
+
+def _credential(qualified: str, scope: str, kind: str, raw: Mapping[str, Any]) -> Credential:
+    if scope != SCOPE:
         raise CredentialError(qualified, f"the envelope's scope is not {SCOPE!r}")
-    if envelope.kind != KIND:
+    if kind != KIND:
         raise CredentialError(qualified, f"the envelope's kind is not {KIND!r}")
-    data = dict(envelope.data)
+    data = dict(raw)
     try:
-        jsonschema.validate(data, _schema())
+        jsonschema.validate(data, credential_schema())
     except jsonschema.ValidationError as exc:
         raise CredentialError(qualified, _schema_reason(exc)) from None
     try:
@@ -124,31 +152,48 @@ def credential_from_envelope(envelope: SecretEnvelope) -> Credential:
             data[name].encode("latin-1")
         except UnicodeEncodeError:
             raise CredentialError(qualified, f"{name} has characters HTTP Basic auth cannot carry (Latin-1 only)") from None
-    scope = data.get("scope") or {}
-    switches = data.get("sources") or {}
-    sources = tuple((name, switches.get(name, SOURCE_DEFAULTS[name])) for name in SOURCES)
-    if not any(on for _, on in sources):
-        raise CredentialError(qualified, "every source is switched off, so there is nothing to read")
     return Credential(
         qualified=qualified,
         api_host=host,
-        label=data["subscription"],
-        key=subscription_key(host, data["subscription"]),
         ca_bundle=data.get("ca_bundle"),
-        _scope=tuple((k, tuple(sorted(v))) for k, v in sorted(scope.items())),
-        _sources=sources,
-        _integrations=tuple((name, bool((data.get("integrations") or {}).get(name, False))) for name in INTEGRATIONS),
-        _networks=(data["networks"]["default"], tuple(sorted((data["networks"].get("vpcs") or {}).items()))) if data.get("networks") else None,
         _username=data["username"],
         _password=data["password"],
     )
 
 
-def discover(root: Path) -> tuple[list[Credential], list[CredentialError]]:
-    """Every usable envelope in scope ``qualys`` under ``root``, and every one that is not.
+def subscription_from_settings(settings: Mapping[str, Any], api_host: str) -> Subscription:
+    """Validate one run configuration's settings and key them against the credential's API host.
 
-    A malformed envelope fails only itself. Two envelopes that give the same subscription key are both refused,
-    naming both keys (req-qualys-connection-4). Example templates (``*.secret.example.json``) are never read.
+    Raises SettingsError naming where the settings failed, never a value. Core validated the settings when the
+    configuration was saved; this check is the run's own, so a run never reads on settings it cannot trust.
+    """
+    data = dict(settings)
+    try:
+        jsonschema.validate(data, settings_schema())
+    except jsonschema.ValidationError as exc:
+        where = "/".join(str(p) for p in exc.absolute_path) or "(settings)"
+        raise SettingsError(f"settings do not match the qualys run configuration schema at {where} ({exc.validator})") from None
+    sources = tuple((name, bool(data["sources"][name])) for name in SOURCES)
+    if not any(on for _, on in sources):
+        raise SettingsError("every source is switched off, so there is nothing to read")
+    kind = _SCOPE_BY[data["scope"]["by"]]
+    scope = () if kind is None else ((kind, tuple(sorted(data["scope"][kind]))),)
+    networks = data["networks"]
+    return Subscription(
+        label=data["subscription"],
+        key=subscription_key(api_host, data["subscription"]),
+        _scope=scope,
+        _sources=sources,
+        _integrations=tuple((name, bool(data["integrations"][name])) for name in INTEGRATIONS),
+        _networks=(networks["default"], tuple(sorted((networks.get("vpcs") or {}).items()))) if networks["mode"] == "declared" else None,
+    )
+
+
+def discover(root: Path) -> tuple[list[Credential], list[CredentialError]]:
+    """Every usable envelope in scope ``qualys`` under ``root``, and every one that is not (host tools only).
+
+    A malformed envelope fails only itself. Example templates (``*.secret.example.json``) are never read. A run
+    never discovers: it reads the one envelope its run configuration names.
     """
     usable: list[Credential] = []
     errors: list[CredentialError] = []
@@ -170,14 +215,4 @@ def discover(root: Path) -> tuple[list[Credential], list[CredentialError]]:
             usable.append(credential_from_envelope(envelope))
         except CredentialError as exc:
             errors.append(exc)
-    by_key: dict[str, list[Credential]] = {}
-    for credential in usable:
-        by_key.setdefault(credential.key, []).append(credential)
-    kept: list[Credential] = []
-    for credentials in by_key.values():
-        if len(credentials) == 1:
-            kept.append(credentials[0])
-            continue
-        names = " and ".join(sorted(c.qualified for c in credentials))
-        errors.extend(CredentialError(c.qualified, f"same subscription as {names}") for c in credentials)
-    return kept, errors
+    return usable, errors

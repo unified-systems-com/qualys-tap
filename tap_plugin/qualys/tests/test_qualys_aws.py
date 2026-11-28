@@ -4,7 +4,6 @@ The METADATA attributes added to the assembled fixture carry synthetic values un
 returned (field report, 2026-11-23, Q38d).
 """
 
-import json
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +14,7 @@ import tap_plugin.computing_core.models  # noqa: F401 — trigger model registra
 import tap_plugin.qualys.models  # noqa: F401 — trigger model registration
 from django.apps import apps
 from tap_plugin.qualys import aws_mint
-from tap_plugin.qualys.collectors import qualys_collector
+from tap_plugin.qualys.tests import runconfig
 from tap_plugin.qualys.models import QualysHost
 from tap_plugin.qualys.tests.test_qualys_collector import (  # noqa: F401
     HOST,
@@ -70,9 +69,7 @@ def secrets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
                                 "sources": {"tags": False}}
         if integrations is not None:
             data["integrations"] = integrations
-        (tmp_path / "acme.secret.json").write_text(json.dumps({"scope": "qualys", "key": "acme", "kind": "qualys_api_credential", "description": "test", "data": data}))
-
-    monkeypatch.setattr(qualys_collector.secrets_root, "resolve", lambda: tmp_path)
+        runconfig.install(monkeypatch, data)
     write({"aws": True})
     return write
 

@@ -71,6 +71,11 @@ class TestExclusionNeedsTags:
         with pytest.raises(cred.SettingsError, match="needs scope by tags"):
             cred.subscription_from_settings(_settings({**scope, "exclude_tag_ids": [], "max_days_since_last_vm_scan": None}), HOST)
 
+    @pytest.mark.parametrize("scope", [_tags(max_days_since_last_vm_scan=30.0), _tags(tag_ids=[3.0]), _tags(exclude_tag_ids=[5.0])])
+    def test_a_number_with_a_fraction_is_refused_before_it_reaches_the_transport(self, scope: dict[str, Any]) -> None:
+        with pytest.raises(cred.SettingsError, match="not a whole integer"):
+            cred.subscription_from_settings(_settings(scope), HOST)
+
     def test_a_tag_both_included_and_excluded_is_refused(self) -> None:
         with pytest.raises(cred.SettingsError, match="also includes"):
             cred.subscription_from_settings(_settings(_tags(exclude_tag_ids=[3])), HOST)
@@ -150,27 +155,58 @@ def _exchange(url: str, status: int) -> tuple[str, Exchange]:
     return ("probe", Exchange(url=url, status=status, response_headers={}, request_header_names=[], body=b""))
 
 
+def _page(*host_ids: int) -> Any:
+    return SimpleNamespace(hosts=[{"host_id": str(i)} for i in host_ids])
+
+
 @pytest.mark.spec("req-qualys-scope-filters-6")
-class TestAcceptanceObserved:
-    FILTERED = live.detection_url(HOST, {"tag_ids": [3], "exclude_tag_ids": [5], "max_days_since_last_vm_scan": 30}, None, limit=1)
-    AGED = live.detection_url(HOST, {"max_days_since_last_vm_scan": 30}, None, limit=1)
+class TestEffectObserved:
+    FILTERED = live.detection_url(HOST, {"tag_ids": [3], "exclude_tag_ids": [5], "max_days_since_last_vm_scan": 30}, None)
+    AGED = live.detection_url(HOST, {"max_days_since_last_vm_scan": 30}, None)
 
-    def _check(self, *exchanges: tuple[str, Exchange]) -> tuple[str, str]:
-        return observe.check_scope_filters_accepted(observe.Observation(), SimpleNamespace(exchanges=list(exchanges)))  # type: ignore[arg-type]
+    def _check(self, obs: observe.Observation, *exchanges: tuple[str, Exchange]) -> tuple[str, str]:
+        return observe.check_scope_filters_accepted(obs, SimpleNamespace(exchanges=list(exchanges)))  # type: ignore[arg-type]
 
-    def test_http_200_settles_each_filter_sent(self) -> None:
-        assert self._check(_exchange(self.FILTERED, 200)) == (observe.SETTLED, "HTTP 200 with max_days_since_last_vm_scan, tag_set_exclude")
+    def _obs(self, page: Any, **without: Any) -> observe.Observation:
+        return observe.Observation(page=page, without_filter=without)
 
-    def test_an_untried_filter_is_named(self) -> None:
-        outcome, detail = self._check(_exchange(self.AGED, 200))
-        assert outcome == observe.SETTLED and "tag_set_exclude not sent" in detail
+    def test_a_filter_that_leaves_a_host_out_is_settled(self) -> None:
+        obs = self._obs(_page(1, 4), max_days_since_last_vm_scan=_page(1, 2, 4), tag_set_exclude=_page(1, 3, 4))
+        outcome, detail = self._check(obs, _exchange(self.FILTERED, 200))
+        assert outcome == observe.SETTLED
+        assert detail == "max_days_since_last_vm_scan: 1 host(s) left out; tag_set_exclude: 1 host(s) left out"
 
-    def test_http_400_contradicts(self) -> None:
-        assert self._check(_exchange(self.FILTERED, 400))[0] == observe.CONTRADICTED
+    def test_an_http_200_that_leaves_no_host_out_is_not_reached(self) -> None:
+        # What an endpoint ignoring the parameter would return: the same hosts either way.
+        outcome, detail = self._check(self._obs(_page(1, 2), max_days_since_last_vm_scan=_page(1, 2)), _exchange(self.AGED, 200))
+        assert outcome == observe.NOT_REACHED and "not shown to apply" in detail and "tag_set_exclude: not sent" in detail
 
-    def test_no_filter_sent_or_another_failure_is_not_reached(self) -> None:
-        assert self._check(_exchange(live.detection_url(HOST, {}, None, limit=1), 200))[0] == observe.NOT_REACHED
-        assert self._check(_exchange(self.FILTERED, 401))[0] == observe.NOT_REACHED
+    def test_hosts_beyond_the_range_both_pages_cover_do_not_count(self) -> None:
+        # The filtered page reaches id 2; host 9 lies past it, so its absence proves nothing.
+        assert self._check(self._obs(_page(1, 2), max_days_since_last_vm_scan=_page(1, 2, 9)), _exchange(self.AGED, 200))[0] == observe.NOT_REACHED
+
+    def test_http_400_or_an_added_host_contradicts(self) -> None:
+        assert self._check(self._obs(None), _exchange(self.FILTERED, 400))[0] == observe.CONTRADICTED
+        assert self._check(self._obs(_page(1, 2), max_days_since_last_vm_scan=_page(2)), _exchange(self.AGED, 200))[0] == observe.CONTRADICTED
+
+    def test_no_filter_sent_or_a_missing_read_is_not_reached(self) -> None:
+        assert self._check(self._obs(None), _exchange(live.detection_url(HOST, {}, None), 200))[0] == observe.NOT_REACHED
+        assert self._check(self._obs(_page(1)), _exchange(self.AGED, 200))[0] == observe.NOT_REACHED
+
+    def test_the_command_reads_the_page_again_without_each_filter(self) -> None:
+        asked: list[str] = []
+
+        def get(url: str, step: str) -> Any:
+            asked.append(step)
+            raise TransportRefused("not sent in this test")
+
+        obs = observe.Observation(page=_page(1))
+        scope = {"tag_ids": [3], "exclude_tag_ids": [5], "max_days_since_last_vm_scan": 30}
+        for key, name in observe._SCOPE_FILTERS.items():
+            url = live.detection_url(HOST, {k: v for k, v in scope.items() if k != key}, None)
+            assert name not in _query(url)
+            observe._read_detection(obs, get, url, f"without-{name}")
+        assert asked == ["without-max_days_since_last_vm_scan", "without-tag_set_exclude"]
 
     def test_the_command_refuses_exclusion_without_tags(self, capsys: pytest.CaptureFixture[str]) -> None:
         with pytest.raises(SystemExit):

@@ -194,6 +194,11 @@ def subscription_from_settings(settings: Mapping[str, Any], api_host: str) -> Su
     if not any(on for _, on in sources):
         raise SettingsError("every source is switched off, so there is nothing to read")
     declared = data["scope"]
+    # JSON Schema's integer admits 30.0, which would reach Qualys as "30.0" and be refused by the transport only
+    # when the read is built; refused here instead, with the rest of the settings.
+    numbers = [declared[MAX_DAYS], *[i for name in ("asset_group_ids", "tag_ids", EXCLUDE_TAG_IDS) for i in declared.get(name, ())]]
+    if any(n is not None and type(n) is not int for n in numbers):
+        raise SettingsError("scope holds a number that is not a whole integer (such as 30.0); write it without a fraction")
     kind = _SCOPE_BY[declared["by"]]
     scope: list[tuple[str, tuple[int, ...] | int]] = [] if kind is None else [(kind, tuple(sorted(declared[kind])))]
     # The schema requires exclude_tag_ids with a tag scope and refuses it with any other, so absence here means

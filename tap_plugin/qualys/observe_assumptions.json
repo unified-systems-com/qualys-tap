@@ -75,9 +75,9 @@
     },
     {
       "id": "scope-filters-accepted",
-      "question": "Does /api/6.0/ accept max_days_since_last_vm_scan and tag_set_exclude on the Host List Detection read?",
+      "question": "Does /api/6.0/ accept and apply max_days_since_last_vm_scan and tag_set_exclude on the Host List Detection read?",
       "assumption": "It does: Qualys documents both for the Host List Detection API (the v2.0 text, the only one readable), so a configuration's scan age and excluded tags are sent as Qualys's own parameters.",
-      "settled_by": "The detection reads made with --max-days-since-last-vm-scan or --exclude-tag-ids: HTTP 200 settles each parameter sent, and HTTP 400 contradicts it. Statuses and parameter names only."
+      "settled_by": "For each filter given with --max-days-since-last-vm-scan or --exclude-tag-ids, the detection page read with it and again without it: settled when it leaves out at least one host over the host-id range both pages cover, contradicted by HTTP 400 or by a host it adds, not reached when it leaves none out. Statuses, counts and parameter names only."
     }
   ]
 }

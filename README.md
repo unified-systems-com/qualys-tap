@@ -62,7 +62,7 @@ v0.14.0 is a breaking release for TAP 0.6.
   - `gateway_token` logs in once at `gateway_host` (`POST /auth`) and confirms the customer the token names. The login needs SSO off for the Reader user. It is never retried, and the token is never stored or logged.
   - `powered_by` confirms the subscription in the `X-Powered-By` header, which Qualys Support must switch on for the subscription.
   - `none` records that the account was not checked.
-  - The account is recorded with its source, so switching a configuration's source makes its next run fail as misconfigured, the same as pointing it at a different account.
+  - The account is recorded with its source, so a run whose source names a different account than the configuration's last confirmed run fails as misconfigured. That includes switching between `gateway_token` and `powered_by`. Switching to `none`, or a run whose source yields no account, checks nothing: it records `ACCOUNT_NOT_CHECKED` or `ACCOUNT_UNCONFIRMED` and collects. Turning the check off is a declared edit, never a silent one.
   - If the source yields no account, the run warns `ACCOUNT_UNCONFIRMED` and still collects.
 - **VDR needs its own step.** The `max` evaluations the VDR pages and the RegScale emitter read come from `fedramp_20x_vdr`'s `vdr_max` collector. Nothing starts it after a Qualys run, so schedule or fire it after each Qualys collection.
 

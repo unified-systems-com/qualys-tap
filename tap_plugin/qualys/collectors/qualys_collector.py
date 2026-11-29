@@ -187,6 +187,8 @@ class QualysCollector(CollectorBase):
             data["gateway"] = reason
             return None, f"the gateway login gave no token ({reason})"
         data["claims"] = list(claims.names)
+        if claims.withheld:
+            data["claims_withheld"] = claims.withheld
         if claims.customer_uuid is None:
             return None, "the gateway token carries no customerUuid claim of the expected shape"
         return claims.customer_uuid, ""

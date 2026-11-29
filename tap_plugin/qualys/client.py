@@ -346,7 +346,10 @@ Observer = Callable[[Exchange], None]
 
 #: Qualys's optional account header, ``Qualys:<POD_ID>:<SUB_UUID>:<USER_UUID>``, which Qualys Support enables
 #: per subscription (docs.qualys.com, "Tracking API usage by user").
-_POWERED_BY = re.compile(r"^Qualys:([A-Za-z0-9_.-]+):([0-9A-Fa-f-]{8,64}):([0-9A-Fa-f-]{8,64})$")
+#: A UUID in its canonical 8-4-4-4-12 hex form, the only shape an account identity is taken in: a looser one
+#: would confirm a value such as ``--------`` that names no account.
+_UUID = r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
+_POWERED_BY = re.compile(rf"^Qualys:([A-Za-z0-9_.-]+):({_UUID}):({_UUID})$")
 
 
 def account_identity(powered_by: str | None) -> str | None:
@@ -365,7 +368,10 @@ GATEWAY_CONTENT_TYPE = "application/x-www-form-urlencoded"
 #: A compact JWT: three base64url segments, the signature possibly empty; the payload is the middle one.
 _JWT = re.compile(r"[A-Za-z0-9_-]+\.([A-Za-z0-9_-]+)\.[A-Za-z0-9_-]*")
 #: The shape a customerUuid claim must have to be an identity: the same shape as the header's subscription UUID.
-_CUSTOMER_UUID = re.compile(r"[0-9A-Fa-f-]{8,64}")
+_CUSTOMER_UUID = re.compile(_UUID)
+#: The shape a claim name must have to be reported. A JSON key can hold any text, and a name is reported outside
+#: the transport (the run's event, the observation report), so one of another shape is counted, never shown.
+_CLAIM_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.:-]*")
 
 
 def gateway_auth_body(username: str, password: str) -> bytes:
@@ -390,10 +396,14 @@ def check_gateway_auth(url: str, body: Any, root: str) -> None:
 
 @dataclass(frozen=True)
 class TokenClaims:
-    """What the gateway token said: its claim names, and ``customerUuid`` when it is one. Never the token."""
+    """What the gateway token said: its claim names, and ``customerUuid`` when it is one. Never the token.
+
+    ``withheld`` counts the claim names not of the reportable shape, which ``names`` leaves out.
+    """
 
     names: tuple[str, ...]
     customer_uuid: str | None
+    withheld: int = 0
 
 
 def token_claims(body: bytes) -> TokenClaims:
@@ -418,7 +428,8 @@ def token_claims(body: bytes) -> TokenClaims:
         raise ReadFailed("the gateway token's payload is not a JSON object")
     uuid = payload.get("customerUuid")
     customer = uuid.lower() if isinstance(uuid, str) and _CUSTOMER_UUID.fullmatch(uuid) else None
-    return TokenClaims(names=tuple(sorted(str(name) for name in payload)), customer_uuid=customer)
+    names = tuple(sorted(name for name in payload if _CLAIM_NAME.fullmatch(name)))
+    return TokenClaims(names=names, customer_uuid=customer, withheld=len(payload) - len(names))
 
 
 def gateway_token_claims(

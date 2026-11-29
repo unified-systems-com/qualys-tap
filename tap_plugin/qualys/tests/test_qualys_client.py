@@ -682,6 +682,17 @@ class TestGatewayLogin:
         claims, _ = _login((200, _jwt({"customerUuid": 12345, "sub": "x"}), {}))
         assert claims.customer_uuid is None and claims.names == ("customerUuid", "sub")
 
+    @pytest.mark.parametrize("value", ["--------", "aaaaaaaa", CUSTOMER.replace("-", ""), f"{CUSTOMER}-0", f"{{{CUSTOMER}}}"])
+    def test_a_customer_not_in_canonical_uuid_form_is_no_customer(self, value: str) -> None:
+        claims, _ = _login((200, _jwt({"customerUuid": value}), {}))
+        assert claims.customer_uuid is None
+
+    def test_a_claim_name_that_is_not_an_identifier_is_counted_never_shown(self) -> None:
+        forged = "secret\nforged"
+        claims, _ = _login((200, _jwt({"customerUuid": CUSTOMER, forged: 1, "": 2, "exp": 3}), {}))
+        assert claims.names == ("customerUuid", "exp") and claims.withheld == 2 and claims.customer_uuid == CUSTOMER
+        assert forged not in repr(claims)
+
     def test_no_login_without_both_halves(self) -> None:
         with pytest.raises(TransportRefused):
             client_module.gateway_token_claims(GATEWAY, USER, "", adapter=FakeAdapter())
@@ -689,3 +700,18 @@ class TestGatewayLogin:
     def test_the_gateway_host_is_canonical_and_bare(self) -> None:
         with pytest.raises(ValueError):
             client_module.gateway_token_claims(f"{GATEWAY}/auth", USER, SECRET, adapter=FakeAdapter())
+
+
+@pytest.mark.spec("req-qualys-run-configuration-5")
+@pytest.mark.parametrize(
+    ("header", "identity"),
+    [
+        (f"Qualys:USPOD1:{CUSTOMER.upper()}:{CUSTOMER}", f"USPOD1:{CUSTOMER}"),
+        ("Qualys:USPOD1:--------:--------", None),
+        ("Qualys:USPOD1:aaaaaaaa:aaaaaaaa", None),
+        (f"Qualys:USPOD1:{CUSTOMER.replace('-', '')}:{CUSTOMER}", None),
+        (f"Qualys:USPOD1:{CUSTOMER}", None),
+    ],
+)
+def test_the_header_names_an_account_only_by_canonical_uuids(header: str, identity: str | None) -> None:
+    assert client_module.account_identity(header) == identity

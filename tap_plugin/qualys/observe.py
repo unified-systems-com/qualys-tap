@@ -395,7 +395,7 @@ def run_reads(
         # The transport's messages name a status or an error type, never a value.
         obs.steps.append(Step("gateway-login", _failure(exc), safe(str(exc))))
         return obs
-    obs.steps.append(Step("gateway-login", "a token", f"{len(obs.token.names)} claim(s)"))
+    obs.steps.append(Step("gateway-login", "a token", f"{len(obs.token.names) + obs.token.withheld} claim(s)"))
     return obs
 
 
@@ -600,8 +600,13 @@ def check_gateway_token_identity(obs: Observation, recorder: Recorder) -> tuple[
     if obs.token is None:
         return NOT_REACHED, "the gateway login gave no token"
     if obs.token.customer_uuid is not None:
-        return SETTLED, f"customerUuid present; claim name(s) {_names(obs.token.names)}"
-    return CONTRADICTED, f"no customerUuid of the expected shape; claim name(s) {_names(obs.token.names) if obs.token.names else '(none)'}"
+        return SETTLED, f"customerUuid present; claim name(s) {_claim_names(obs.token)}"
+    return CONTRADICTED, f"no customerUuid of the expected shape; claim name(s) {_claim_names(obs.token)}"
+
+
+def _claim_names(token: TokenClaims) -> str:
+    shown = _names(token.names) if token.names else "(none)"
+    return shown + (f"; {token.withheld} of another shape withheld" if token.withheld else "")
 
 
 CHECKS: dict[str, Check] = {

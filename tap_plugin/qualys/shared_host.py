@@ -1,7 +1,7 @@
 """The shared computing_core host, and the software installed on it (req-qualys-installed-software).
 
-For each EC2 host whose software the host asset search returned (``req-qualys-host-assets``), a run writes the
-machine as ``computing_core__host`` (created only where the grid holds none, with its key fields alone, the
+For each host whose software or interfaces the host asset search returned (``req-qualys-host-assets``), a run writes
+the machine as ``computing_core__host`` (created only where the grid holds none, with its key fields alone, the
 shared-fact rule), ``TRACKS_HOST__qualys`` from the Qualys host to it, and ``INSTALLS_PACKAGE__computing_core`` to
 each package Qualys reports installed, the package created with its key fields where absent.
 
@@ -10,9 +10,14 @@ Ubuntu ``deb``, RPM distributions ``rpm``). An OS it cannot place writes no pack
 
 The host's identity is decided in :func:`host_key` alone: computing_core's ``(tap.computing.host_type, stable_id)``,
 the host type an identity dimension on the envelope, never a payload field (form 3, unified-systems-com/tap#1355).
+An EC2 instance is ``aws-ec2``; any other host is ``qualys-host``, numbered by Qualys within its subscription
+(George, 2026-11-29, Q53a and Q53b). When a host Qualys keyed that way later reports its instance, the run that
+writes the ``aws-ec2`` host retires the ``qualys-host`` one and the interfaces it contains (Q53c,
+:func:`retirements`): one machine is never left as two live hosts, and the two are never joined by inference.
 """
 
 import ipaddress
+import json
 import re
 from collections.abc import Iterable
 from typing import Any, Protocol
@@ -26,6 +31,8 @@ from tap_grid.natural_key import encode_key_part
 
 HOST_TYPE = "computing_core__host"
 EC2_HOST_TYPE = key_dimensions.AWS_EC2
+#: Qualys's own numbering, for a host with no issuer id Qualys can vouch for: its host id, within one subscription.
+QUALYS_HOST_TYPE = "qualys-host"
 TRACKS_HOST = "TRACKS_HOST__qualys"
 INSTALLS_PACKAGE = "INSTALLS_PACKAGE__computing_core"
 INTERFACE_TYPE = "computing_core__network_interface"
@@ -47,17 +54,86 @@ class HostView(Protocol):
 
     def default_dimensions(self, entity_type: str) -> dict[str, str]: ...
 
+    def contained_interfaces(self, keys: Iterable[tuple[str, str]]) -> dict[tuple[str, str], tuple[str, list[str]]] | None:
+        """Of these shared host keys, the live hosts the grid holds, each as (entity id, the entity ids of the live
+        interfaces it contains); None when computing_core is not installed."""
+        ...
 
-def host_key(host: dict[str, Any]) -> tuple[str, str] | None:
-    """The computing_core host a Qualys host is, as (host type, stable_id); None when Qualys names no issuer's id for it.
 
-    An EC2 instance is ``("aws-ec2", instance id)``, computing_core's host type for it. A host Qualys reports with no
-    cloud instance id has no host type Qualys can vouch for, so no shared host is written for it.
+def host_key(host: dict[str, Any], subscription: str) -> tuple[str, str] | None:
+    """The computing_core host a Qualys host is, as (host type, stable_id); None when it has no usable key.
+
+    An EC2 instance is ``("aws-ec2", instance id)``, computing_core's host type for it: the issuer's id wins whenever
+    Qualys reports one. Any other host, whatever its tracking method, is ``qualys-host``, keyed as :func:`qualys_host_key`
+    keys it.
     """
     instance = host.get("cloud_resource_id")
     if host.get("cloud_provider") == "AWS" and host.get("cloud_service") == "EC2" and isinstance(instance, str) and _INSTANCE.fullmatch(instance):
         return (EC2_HOST_TYPE, instance)
-    return None
+    return qualys_host_key(subscription, host.get("host_id"))
+
+
+def qualys_host_key(subscription: str, host_id: Any) -> tuple[str, str] | None:
+    """``("qualys-host", stable_id)`` for a Qualys host id, or None for an id that is not digits or a key too long to store.
+
+    The ``stable_id`` is the compact JSON array ``[canonical api_host, label, host id]``: the values that key the
+    ``qualys__host`` node, so the two are one to one, joined the way the subscription key joins its own parts so no two
+    triples spell the same string.
+    """
+    if not (isinstance(host_id, str) and host_id.isdigit()):
+        return None
+    stable_id = json.dumps([*json.loads(subscription), host_id], separators=(",", ":"), ensure_ascii=False)
+    return (QUALYS_HOST_TYPE, stable_id) if len(stable_id) <= _stable_id_length() else None
+
+
+def _stable_id_length() -> int:
+    from tap_grid.registry import get_model_class
+
+    return get_model_class(HOST_TYPE)._meta.get_field("stable_id").max_length
+
+
+def _display_name(key: tuple[str, str], host: dict[str, Any]) -> str:
+    """A minted host's name: the instance id for EC2, else the name Qualys reports (DNS, NetBIOS, IP, host id).
+
+    For ``qualys-host`` the name is written as the host's ``name`` field, never part of its key."""
+    if key[0] == EC2_HOST_TYPE:
+        return key[1]
+    for field in ("dns", "netbios", "ip"):
+        value = host.get(field)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return f"Qualys host {host['host_id']}"
+
+
+def _carries(asset: dict[str, Any] | None) -> bool:
+    """Whether a host asset holds anything the shared host carries: its software or its interfaces, read this run."""
+    return asset is not None and (asset.get("software") is not None or asset.get("interfaces") is not None)
+
+
+def retirements(hosts: Iterable[dict[str, Any]], assets: dict[str, dict[str, Any]], grid: HostView, subscription: str) -> list[dict[str, Any]]:
+    """The ``deletes`` targets for the ``qualys-host`` hosts this run replaces (George, 2026-11-29, Q53c).
+
+    A Qualys host that now reports its EC2 instance, and whose ``aws-ec2`` host this run writes, had its
+    ``qualys-host`` host written by an earlier run. Qualys is the only writer of that host type, so it retires it,
+    and the interfaces it contains, which are keyed to it and would otherwise outlive it. Its edges end with it.
+    """
+    replaced = set()
+    for host in hosts:
+        key = host_key(host, subscription)
+        if key is not None and key[0] == EC2_HOST_TYPE and _carries(assets.get(host.get("host_id") or "")):
+            old = qualys_host_key(subscription, host.get("host_id"))
+            if old is not None:
+                replaced.add(old)
+    if not replaced:
+        return []
+    held = grid.contained_interfaces(replaced) or {}
+    reason = "qualys: the Qualys host now reports its EC2 instance, so its qualys-host host is replaced by the aws-ec2 host"
+    targets = []
+    for key in sorted(held):
+        host_entity, interface_entities = held[key]
+        targets.extend({"entity_id": i, "entity_type": INTERFACE_TYPE, "reason": reason} for i in sorted(interface_entities))
+        targets.append({"entity_id": host_entity, "entity_type": HOST_TYPE, "reason": reason})
+    return targets
 
 
 def _host_ref(key: tuple[str, str]) -> str:
@@ -154,7 +230,7 @@ def packages_of(software: list[dict[str, Any]] | None, os_name: Any) -> list[tup
     return sorted(set(out))  # type: ignore[arg-type]
 
 
-def build(hosts: Iterable[dict[str, Any]], assets: dict[str, dict[str, Any]], grid: HostView,
+def build(hosts: Iterable[dict[str, Any]], assets: dict[str, dict[str, Any]], grid: HostView, subscription: str,
           networks: dict[str, Any] | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], dict[str, int]]:
     """Nodes, edges, authority claims and counters for the shared hosts, their interfaces, addresses and open ports,
     and their installed software."""
@@ -165,17 +241,23 @@ def build(hosts: Iterable[dict[str, Any]], assets: dict[str, dict[str, Any]], gr
     # Two Qualys hosts can name one instance (a re-registered agent, a stale record): each is linked, and the
     # shared host installs what either reports (PR #87 review).
     wanted: dict[tuple[str, str], tuple[list[str], set[tuple[str, str, str]]]] = {}
+    names: dict[tuple[str, str], str] = {}
     software_read: set[tuple[str, str]] = set()
     interfaces: dict[tuple[str, str], dict[str, str | None]] = {}
     # Per shared host: each interface's addresses, and the open ports with the address they are reachable at.
     bound: dict[tuple[str, str], set[tuple[str, str, str]]] = {}
     exposed: dict[tuple[str, str], set[tuple[str, str, str, int]]] = {}
     undeclared = 0
+    unkeyable = 0
     for host in hosts:
-        key = host_key(host)
         asset = assets.get(host.get("host_id") or "")
-        if key is None or asset is None or (asset.get("software") is None and asset.get("interfaces") is None):
-            continue  # no issuer's id, or nothing read this run that the shared host carries
+        if asset is None or not _carries(asset):
+            continue  # nothing read this run that the shared host carries
+        key = host_key(host, subscription)
+        if key is None:
+            unkeyable += 1  # a host id that is not digits, or a key longer than computing_core stores
+            continue
+        names.setdefault(key, _display_name(key, host))
         host_ids, packages = wanted.setdefault(key, ([], set()))
         host_ids.append(host["host_id"])
         if asset.get("software") is not None:
@@ -201,6 +283,8 @@ def build(hosts: Iterable[dict[str, Any]], assets: dict[str, dict[str, Any]], gr
                 exposed.setdefault(key, set()).add((net, address, transport, number))
     if undeclared:
         counters["networks_undeclared"] = undeclared
+    if unkeyable:
+        counters["shared_hosts_unkeyable"] = unkeyable
     if not wanted:
         return nodes, edges, claims, counters
     held_hosts = grid.held_keys(HOST_TYPE, wanted)
@@ -256,9 +340,10 @@ def build(hosts: Iterable[dict[str, Any]], assets: dict[str, dict[str, Any]], gr
         if minted:
             # The shared-fact rule: key fields only, no dimension of this plugin's own.
             # The host type is identity, so it rides on the envelope's dimensions (key_dimensions.HOST_TYPE).
-            nodes.append({"entity": {"ref": _host_ref(key), "entity_type": HOST_TYPE, "name": key[1],
+            nodes.append({"entity": {"ref": _host_ref(key), "entity_type": HOST_TYPE, "name": names[key],
                                      "dimensions": {**host_dims, key_dimensions.HOST_TYPE: key[0]}},
-                          "node": {"stable_id": key[1]}})
+                          # A qualys-host host has no other writer, so it carries the name Qualys reports.
+                          "node": {"stable_id": key[1], **({"name": names[key]} if key[0] == QUALYS_HOST_TYPE else {})}})
             counters["shared_hosts_created"] = counters.get("shared_hosts_created", 0) + 1
         for host_id in host_ids:
             edges.append({"entity": {"ref": f"e-tracks-host-{host_id}", "entity_type": "edge", "name": TRACKS_HOST, "dimensions": {}},

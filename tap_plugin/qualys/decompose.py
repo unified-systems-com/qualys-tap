@@ -124,6 +124,10 @@ class GridView(Protocol):
         """Of these natural keys of an aws_core type, those the grid holds; None when aws_core is not installed."""
         ...
 
+    def contained_interfaces(self, keys: Iterable[tuple[str, str]]) -> dict[tuple[str, str], tuple[str, list[str]]] | None:
+        """Of these shared host keys, the live hosts held, with the live interfaces each contains (``shared_host``)."""
+        ...
+
     def has_edge_type(self, slug: str) -> bool:
         """Whether the installed plugins define this edge type."""
         ...
@@ -192,6 +196,8 @@ class Result:
     subscription_existed: bool = False
     #: The subscription's fields as the grid held them before this run, for the opening batch of a new subscription.
     subscription_held: dict[str, Any] = field(default_factory=dict)
+    #: Nodes this run retires, as GRIFT ``deletes`` targets: the seal carries them (``shared_host.retirements``).
+    retirements: list[dict[str, Any]] = field(default_factory=list)
 
     def count(self, name: str, n: int = 1) -> None:
         self.counters[name] = self.counters.get(name, 0) + n
@@ -651,7 +657,11 @@ def decompose(run: Run, pages: list[DetectionPage], kb_pages: list[KnowledgeBase
     result.count("detections", len(seen_detections))
     _inventory(key, run, grid, result, seen_hosts)
     if run.host_assets:
-        host_nodes, host_edges, host_claims, host_counts = shared_host.build((h for page in pages for h in page.hosts), run.host_assets, grid, run.networks)
+        run_hosts = [h for page in pages for h in page.hosts]
+        host_nodes, host_edges, host_claims, host_counts = shared_host.build(run_hosts, run.host_assets, grid, key, run.networks)
+        result.retirements = shared_host.retirements(run_hosts, run.host_assets, grid, key)
+        if result.retirements:
+            result.count("shared_hosts_retired", sum(t["entity_type"] == shared_host.HOST_TYPE for t in result.retirements))
         result.nodes.extend(host_nodes)
         result.edges.extend(host_edges)
         result.authority.extend(host_claims)
@@ -760,11 +770,11 @@ def document(result: Result, run: Run) -> dict[str, Any]:
     (unified-systems-com/tap#1348). The collector and the file load write :func:`documents` instead.
     """
     return _document(run, f"Qualys {run.source} read", f"One {result.read_kind or run.read_kind} read of Qualys subscription {run.label}, from {run.source}.",
-                     {"run_id": run.run_id, "counters": result.counters}, result.nodes, result.edges, result.authority)
+                     {"run_id": run.run_id, "counters": result.counters}, result.nodes, result.edges, result.authority, result.retirements)
 
 
 def _document(run: Run, name: str, description: str, data: dict[str, Any], nodes: list[dict[str, Any]], edges: list[dict[str, Any]],
-              authority: list[dict[str, Any]]) -> dict[str, Any]:
+              authority: list[dict[str, Any]], retire: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     from tap_grid.grift.upgrade import build_header
 
     doc: dict[str, Any] = {
@@ -780,6 +790,8 @@ def _document(run: Run, name: str, description: str, data: dict[str, Any], nodes
             "nodes": nodes,
             "edges": edges,
             **({"edge_cases": {"authority": authority}} if authority else {}),
+            # A row already gone or retired is the end state asked for, so neither fails the batch.
+            **({"deletes": {"on_missing": "ignore", "on_tombstoned": "ignore", "edges": [], "nodes": retire}} if retire else {}),
         }],
     }
     # GRIFT format "1": core states the spine and every type the batch carries at the versions this grid records,
@@ -806,7 +818,8 @@ def documents(result: Result, run: Run, *, max_keys: int | None = None) -> list[
     2. the shared records later batches point at by key (QIDs, vulnerability records, packages);
     3. everything else in bounded chunks, each a whole group of nodes joined by batch-local refs, so a host,
        its detections, its findings and their authority claims land together, and so do a tag and its children;
-    4. the seal: the subscription with its new watermark and last complete read, the withdrawals, and the run.
+    4. the seal: the subscription with its new watermark and last complete read, the withdrawals, the retirements,
+       and the run.
 
     The edges that name the subscription by ref outside the opening and the seal name it by key instead. A batch
     that fails stops the write: what committed stays, and the seal, the one batch that moves the watermark or
@@ -926,5 +939,5 @@ def documents(result: Result, run: Run, *, max_keys: int | None = None) -> list[
         out.append(_document(run, f"Qualys {run.source} read, part {number + 2} of {total}", f"Part {number + 2} of a read of Qualys subscription {run.label}.",
                              {**data, "part": number + 2, "parts": total}, chunk["nodes"], chunk["edges"], claims[number]))
     out.append(_document(run, f"Qualys {run.source} read, part {total} of {total} (seal)", f"The seal of a {result.read_kind or run.read_kind} read of Qualys subscription {run.label}: the watermark, the withdrawals and the finished run.",
-                         {**data, "part": total, "parts": total}, [sub, *withdrawn, the_run], hub_edges + seal_edges, seal_claims))
+                         {**data, "part": total, "parts": total}, [sub, *withdrawn, the_run], hub_edges + seal_edges, seal_claims, result.retirements))
     return out

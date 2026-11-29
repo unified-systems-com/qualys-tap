@@ -92,6 +92,21 @@ def _stable_id_length() -> int:
     return get_model_class(HOST_TYPE)._meta.get_field("stable_id").max_length
 
 
+def run_keys(hosts: Iterable[dict[str, Any]], subscription: str) -> dict[str, tuple[str, str] | None]:
+    """Each Qualys host id in the run, keyed once: an EC2 id any of its records reports wins over every other record.
+
+    A host id can appear in more than one record of a run (a repeat across pages). Keyed record by record, one such
+    record could name the instance and another not, writing both identities for one machine (PR #107 review).
+    """
+    out: dict[str, tuple[str, str] | None] = {}
+    for host in hosts:
+        host_id = host.get("host_id") or ""
+        key = host_key(host, subscription)
+        if host_id not in out or (key is not None and key[0] == EC2_HOST_TYPE):
+            out[host_id] = key
+    return out
+
+
 def _display_name(key: tuple[str, str], host: dict[str, Any]) -> str:
     """A minted host's name: the instance id for EC2, else the name Qualys reports (DNS, NetBIOS, IP, host id).
 
@@ -118,10 +133,9 @@ def retirements(hosts: Iterable[dict[str, Any]], assets: dict[str, dict[str, Any
     and the interfaces it contains, which are keyed to it and would otherwise outlive it. Its edges end with it.
     """
     replaced = set()
-    for host in hosts:
-        key = host_key(host, subscription)
-        if key is not None and key[0] == EC2_HOST_TYPE and _carries(assets.get(host.get("host_id") or "")):
-            old = qualys_host_key(subscription, host.get("host_id"))
+    for host_id, key in run_keys(hosts, subscription).items():
+        if key is not None and key[0] == EC2_HOST_TYPE and _carries(assets.get(host_id)):
+            old = qualys_host_key(subscription, host_id)
             if old is not None:
                 replaced.add(old)
     if not replaced:
@@ -249,11 +263,15 @@ def build(hosts: Iterable[dict[str, Any]], assets: dict[str, dict[str, Any]], gr
     exposed: dict[tuple[str, str], set[tuple[str, str, str, int]]] = {}
     undeclared = 0
     unkeyable = 0
+    hosts = list(hosts)
+    keys = run_keys(hosts, subscription)
+    done: set[str] = set()
     for host in hosts:
         asset = assets.get(host.get("host_id") or "")
-        if asset is None or not _carries(asset):
-            continue  # nothing read this run that the shared host carries
-        key = host_key(host, subscription)
+        if asset is None or not _carries(asset) or host["host_id"] in done:
+            continue  # nothing read this run that the shared host carries, or a repeat of a host already written
+        done.add(host["host_id"])
+        key = keys[host["host_id"]]
         if key is None:
             unkeyable += 1  # a host id that is not digits, or a key longer than computing_core stores
             continue

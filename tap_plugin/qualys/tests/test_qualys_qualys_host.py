@@ -75,9 +75,41 @@ class TestTheKey:
         assert shared_host.host_key({}, KEY) is None
         assert shared_host.qualys_host_key(json.dumps([HOST, "x" * 300]), "1001") is None  # longer than stable_id stores
 
+    @pytest.mark.spec("req-qualys-installed-software-6")
+    def test_a_host_repeated_with_and_without_its_instance_is_keyed_once_by_it(self) -> None:
+        ec2 = {"host_id": "1001", "cloud_provider": "AWS", "cloud_service": "EC2", "cloud_resource_id": INSTANCE, "os": "Ubuntu 22.04"}
+        bare = {"host_id": "1001", "os": "Ubuntu 22.04"}
+        assets = {"1001": {"software": [{"name": "bash", "version": "5.1-6ubuntu1"}]}}
+        for hosts in ([bare, ec2], [ec2, bare]):
+            nodes, edges, _, _ = shared_host.build(hosts, assets, _Grid(), KEY)
+            assert [n["node"]["stable_id"] for n in nodes if n["entity"]["entity_type"] == shared_host.HOST_TYPE] == [INSTANCE]
+            assert len([e for e in edges if e["edge"]["edge_type"] == shared_host.TRACKS_HOST]) == 1
+            retired = shared_host.retirements(hosts, assets, _Grid(held=True), KEY)
+            assert [(t["entity_id"], t["entity_type"]) for t in retired] == [("old", shared_host.HOST_TYPE)]
+
     def test_two_subscriptions_are_two_hosts(self) -> None:
         other = json.dumps([HOST, "acme-dev"], separators=(",", ":"))
         assert shared_host.qualys_host_key(KEY, "1001") != shared_host.qualys_host_key(other, "1001")
+
+
+class _Grid:
+    """No grid holdings, except the qualys-host host of 1001 when ``held``."""
+
+    def __init__(self, held: bool = False) -> None:
+        self.held = held
+
+    def held_keys(self, entity_type: str, keys: Any) -> set[Any]:
+        return set()
+
+    def held_packages(self, keys: Any) -> set[Any]:
+        return set()
+
+    def default_dimensions(self, entity_type: str) -> dict[str, str]:
+        return {}
+
+    def contained_interfaces(self, keys: Any) -> dict[Any, Any]:
+        key = ("qualys-host", STABLE_ID)
+        return {key: ("old", [])} if self.held and key in set(keys) else {}
 
 
 @pytest.mark.django_db

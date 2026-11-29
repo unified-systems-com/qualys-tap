@@ -45,9 +45,9 @@ The in-package `ci` record (`tap_plugin/qualys/boot/ci.boot.json`) installs exac
 v0.14.0 is a breaking release for TAP 0.6.
 
 - **What it needs.**
-  - TAP 0.6.0 or later.
+  - TAP 0.6.1 or later.
   - `computing-core-tap` 0.12.0 or later and `compliance-core-tap` 0.9.0 or later.
-  - If `aws_core` is installed, it must be v0.10.0 or later, which needs TAP 0.6.1.
+  - If `aws_core` is installed, it must be v0.10.0 or later.
 - **Reload, don't upgrade.** The migrations are reset to one `0001_baseline`, the same as TAP 0.6.0 and its dependencies. A database built on 0.13.x is not upgraded. Start a new database and collect again.
 - **The secret envelope holds only the login.** It holds `api_host`, `gateway_host`, `username`, `password` and an optional `ca_bundle`.
   - `gateway_host` is new and required. Take it from Qualys's [platform list](https://www.qualys.com/platform-identification/), for example `https://gateway.qg2.apps.qualys.com` beside `https://qualysapi.qg2.apps.qualys.com`.

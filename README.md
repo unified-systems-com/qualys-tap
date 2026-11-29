@@ -64,7 +64,7 @@ v0.14.0 is a breaking release for TAP 0.6.
   - `none` records that the account was not checked.
   - The account is recorded with its source, so a run whose source names a different account than the configuration's last confirmed run fails as misconfigured. That includes switching between `gateway_token` and `powered_by`. Switching to `none`, or a run whose source yields no account, checks nothing: it records `ACCOUNT_NOT_CHECKED` or `ACCOUNT_UNCONFIRMED` and collects. Turning the check off is a declared edit, never a silent one.
   - If the source yields no account, the run warns `ACCOUNT_UNCONFIRMED` and still collects.
-- **VDR needs its own step.** The `max` evaluations the VDR pages and the RegScale emitter read come from `fedramp_20x_vdr`'s `vdr_max` collector. Nothing starts it after a Qualys run, so schedule or fire it after each Qualys collection.
+- **VDR needs its own steps, in order.** Nothing starts them after a Qualys run, so schedule or fire them after each Qualys collection. With fedramp_20x_vdr v0.3.0 or later, the order is: the Qualys collection, then `fedramp_20x_vdr:vdr_exposures`, then `fedramp_20x_vdr:vdr_max` and `stackarmor_vdr:stackarmor_eval`, then the RegScale emitter. The `max` evaluations the VDR pages and the emitter read come from `vdr_max`.
 
 ## Status
 

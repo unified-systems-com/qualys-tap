@@ -48,6 +48,7 @@ Every run configuration's `scope` declares two new settings. A configuration wit
 - `exclude_tag_ids` is required with `"by": "tags"`, and refused with any other scope, because Qualys excludes a tag only alongside an include tag. A host with any one of the listed tags is left out. `[]` excludes nothing, as before.
 - Both are part of the standing scope. A host they leave out is withdrawn by the next complete read, and its detections are left as they were. Changing either one makes the next read complete, and that read withdraws nothing.
 - A configuration declaring `null` and `[]` reads exactly what v0.15.0 read, and the upgrade causes no scope change.
+- From v0.16.1 the run configuration is at schema version 2. A configuration saved earlier that already declares both settings migrates unchanged. One that does not is marked invalid, naming the missing setting, and is left as it is until you edit it.
 - Before relying on the filters, run the observation command with `--max-days-since-last-vm-scan` or `--exclude-tag-ids`, and check the `scope-filters-accepted` ledger entry.
 
 ## Upgrading to v0.14.0

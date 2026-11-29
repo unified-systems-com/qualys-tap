@@ -41,6 +41,7 @@ from tap_plugin.qualys.credential import (
     settings_schema,
     subscription_from_settings,
     credential_schema,
+    settings_1_to_2,
 )
 from tap_plugin.qualys.decompose import Run, decompose, documents
 from tap_plugin.qualys.read_kind import NARROWER
@@ -100,7 +101,9 @@ class QualysCollector(CollectorBase):
 
     # The run configuration (req-qualys-run-configuration, req-tap-cares-runconfig-schema-1).
     CONFIG_SCHEMA: ClassVar[dict[str, Any]] = settings_schema()
-    CONFIG_SCHEMA_VERSION: ClassVar[int] = 1
+    # Version 2 added the scope filters (req-qualys-scope-filters); its step refuses rather than fill them in.
+    CONFIG_SCHEMA_VERSION: ClassVar[int] = 2
+    CONFIG_MIGRATIONS: ClassVar[dict[int, Any]] = {2: settings_1_to_2}
     # Two runs of one configuration read the same subscription: they serialize on hold_subscription and the
     # later one writes nothing, so a second concurrent run only spends reads.
     OVERLAP_WITHIN_CONFIGURATION: ClassVar[bool] = False

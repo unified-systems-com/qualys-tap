@@ -215,3 +215,32 @@ class TestEffectObserved:
 
     def test_the_ledger_and_the_checks_name_the_entry(self) -> None:
         assert "scope-filters-accepted" in observe.CHECKS
+
+
+@pytest.mark.spec("req-qualys-scope-filters-7")
+class TestVersionTwo:
+    def test_settings_already_declaring_both_migrate_unchanged(self) -> None:
+        from tap_cares.run_configuration import assert_migrates
+
+        from tap_plugin.qualys.collectors.qualys_collector import QualysCollector
+
+        settings = _settings(_tags(exclude_tag_ids=[5], max_days_since_last_vm_scan=30))
+        assert_migrates(QualysCollector, settings, settings)
+
+    @pytest.mark.parametrize(
+        ("scope", "named"),
+        [
+            ({"by": "all"}, "max_days_since_last_vm_scan; edit"),
+            ({"by": "tags", "tag_ids": [3]}, "max_days_since_last_vm_scan and exclude_tag_ids"),
+            ({"by": "tags", "tag_ids": [3], "max_days_since_last_vm_scan": None}, "declare exclude_tag_ids; edit"),
+        ],
+    )
+    def test_a_version_one_configuration_is_refused_naming_what_is_missing(self, scope: dict[str, Any], named: str) -> None:
+        from tap_cares.run_configuration import SettingsInvalidError, check_declaration, migrate_settings
+
+        from tap_plugin.qualys.collectors.qualys_collector import QualysCollector
+
+        settings = _settings(scope)
+        with pytest.raises(SettingsInvalidError, match=named):
+            migrate_settings(check_declaration(QualysCollector), settings, 1)
+        assert settings["scope"] == scope  # nothing filled in, nothing changed

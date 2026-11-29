@@ -174,6 +174,26 @@ def _credential(qualified: str, scope: str, kind: str, raw: Mapping[str, Any]) -
     )
 
 
+def settings_1_to_2(settings: dict[str, Any]) -> dict[str, Any]:
+    """The run-configuration step from schema version 1 to 2 (req-qualys-scope-filters-7): pure, never filling in.
+
+    Version 2 requires ``scope.max_days_since_last_vm_scan`` and, with a tag scope, ``scope.exclude_tag_ids``.
+    Settings that already declare them (saved while v0.16.0 stamped them version 1) pass through unchanged.
+    Settings that do not are refused, naming what is missing, because a value chosen here would be a choice
+    the operator never made; core then marks the configuration invalid and leaves it as it is.
+    """
+    scope = settings.get("scope")
+    if not isinstance(scope, Mapping):
+        return settings  # the current schema refuses it, with its own reason
+    missing = [name for name in (MAX_DAYS, *((EXCLUDE_TAG_IDS,) if scope.get("by") == "tags" else ())) if name not in scope]
+    if missing:
+        raise ValueError(
+            f"scope must declare {' and '.join(missing)}; edit the configuration to declare "
+            f"{'them' if len(missing) > 1 else 'it'} (null and [] read what an earlier version read)"
+        )
+    return settings
+
+
 def subscription_from_settings(settings: Mapping[str, Any], api_host: str) -> Subscription:
     """Validate one run configuration's settings and key them against the credential's API host.
 

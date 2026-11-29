@@ -166,7 +166,7 @@ def _ledger_lines(text: str) -> dict[str, tuple[str, str]]:
 class TestLedger:
     def test_ledger_is_valid_and_every_entry_has_a_check(self) -> None:
         ids = [e["id"] for e in observe.ledger()]
-        assert len(ids) == len(set(ids)) == 12
+        assert len(ids) == len(set(ids)) == 13
         assert set(ids) == set(observe.CHECKS)
 
     def test_every_entry_reported_with_an_outcome(self, secrets: Path, tmp_path: Path) -> None:
@@ -272,7 +272,7 @@ class TestLedger:
         monkeypatch.setitem(observe.CHECKS, "eos-warning-shape", broken)
         lines = _ledger_lines(_run(secrets, tmp_path / "rec", Router())[1])
         assert lines["eos-warning-shape"] == (observe.NOT_REACHED, "the check failed (KeyError)")
-        assert len(lines) == 12
+        assert len(lines) == 13
 
 
 @pytest.mark.spec("req-qualys-observe-1")

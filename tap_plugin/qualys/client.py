@@ -129,6 +129,9 @@ ALLOWLIST: dict[str, dict[str, Callable[[str], bool]]] = {
         "tag_set_by": _pinned("id"),
         "tag_include_selector": _pinned("any"),
         "tag_set_include": _shape(_ID_LIST),
+        "tag_exclude_selector": _pinned("any"),
+        "tag_set_exclude": _shape(_ID_LIST),
+        "max_days_since_last_vm_scan": _shape(_DIGITS),
     },
     KNOWLEDGEBASE_PATH: {
         "action": _pinned("list"),

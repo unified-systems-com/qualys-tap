@@ -72,6 +72,12 @@
       "question": "Does the token a gateway login returns for a Reader user carry a customerUuid claim?",
       "assumption": "It does, as Qualys's Connector 2.18 API notes say of the identity service's tokens (customerUuid, customerIntId), so a configuration whose account.source is gateway_token confirms the account by it; without the claim the run records ACCOUNT_UNCONFIRMED.",
       "settled_by": "The gateway login's answer: the JWT payload's claim names only, never a value, and whether customerUuid is a string of UUID shape. The token is not saved."
+    },
+    {
+      "id": "scope-filters-accepted",
+      "question": "Does /api/6.0/ accept max_days_since_last_vm_scan and tag_set_exclude on the Host List Detection read?",
+      "assumption": "It does: Qualys documents both for the Host List Detection API (the v2.0 text, the only one readable), so a configuration's scan age and excluded tags are sent as Qualys's own parameters.",
+      "settled_by": "The detection reads made with --max-days-since-last-vm-scan or --exclude-tag-ids: HTTP 200 settles each parameter sent, and HTTP 400 contradicts it. Statuses and parameter names only."
     }
   ]
 }

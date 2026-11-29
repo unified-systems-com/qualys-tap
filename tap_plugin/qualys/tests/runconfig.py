@@ -32,9 +32,10 @@ def split(legacy: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     if "asset_group_ids" in scope:
         by: dict[str, Any] = {"by": "asset_groups", "asset_group_ids": scope["asset_group_ids"]}
     elif "tag_ids" in scope:
-        by = {"by": "tags", "tag_ids": scope["tag_ids"]}
+        by = {"by": "tags", "tag_ids": scope["tag_ids"], "exclude_tag_ids": scope.get("exclude_tag_ids", [])}
     else:
         by = {"by": "all"}
+    by["max_days_since_last_vm_scan"] = scope.get("max_days_since_last_vm_scan")
     networks = legacy.get("networks")
     settings = {
         "subscription": legacy.get("subscription", "acme-prod"),

@@ -37,6 +37,9 @@ INTEGRATIONS = ("aws",)
 ACCOUNT_SOURCES = ("gateway_token", "powered_by", "none")
 #: The settings' scope choice -> the standing-scope kind it fills ("all" fills none).
 _SCOPE_BY = {"all": None, "asset_groups": "asset_group_ids", "tags": "tag_ids"}
+#: The scope's two filters (req-qualys-scope-filters): part of the standing scope, recorded only when they filter.
+MAX_DAYS = "max_days_since_last_vm_scan"
+EXCLUDE_TAG_IDS = "exclude_tag_ids"
 
 
 class SettingsError(Exception):
@@ -78,7 +81,7 @@ class Subscription:
 
     label: str
     key: str
-    _scope: tuple[tuple[str, tuple[int, ...]], ...]
+    _scope: tuple[tuple[str, tuple[int, ...] | int], ...]
     _sources: tuple[tuple[str, bool], ...]
     _integrations: tuple[tuple[str, bool], ...]
     _networks: tuple[str, tuple[tuple[str, str], ...]] | None
@@ -86,9 +89,9 @@ class Subscription:
     account_source: str
 
     @property
-    def standing_scope(self) -> dict[str, list[int]]:
+    def standing_scope(self) -> dict[str, Any]:
         """The validated standing scope, as a fresh copy each time, so no caller can change what was validated."""
-        return {kind: list(ids) for kind, ids in self._scope}
+        return {kind: list(value) if isinstance(value, tuple) else value for kind, value in self._scope}
 
     @property
     def sources(self) -> dict[str, bool]:
@@ -178,6 +181,10 @@ def subscription_from_settings(settings: Mapping[str, Any], api_host: str) -> Su
     configuration was saved; this check is the run's own, so a run never reads on settings it cannot trust.
     """
     data = dict(settings)
+    declared = data.get("scope")
+    if isinstance(declared, Mapping) and declared.get("by") != "tags" and EXCLUDE_TAG_IDS in declared:
+        # Said plainly rather than left to the schema's oneOf, whose failure names no reason.
+        raise SettingsError("scope/exclude_tag_ids needs scope by tags: Qualys excludes a tag only alongside an include tag")
     try:
         jsonschema.validate(data, settings_schema())
     except jsonschema.ValidationError as exc:
@@ -186,13 +193,24 @@ def subscription_from_settings(settings: Mapping[str, Any], api_host: str) -> Su
     sources = tuple((name, bool(data["sources"][name])) for name in SOURCES)
     if not any(on for _, on in sources):
         raise SettingsError("every source is switched off, so there is nothing to read")
-    kind = _SCOPE_BY[data["scope"]["by"]]
-    scope = () if kind is None else ((kind, tuple(sorted(data["scope"][kind]))),)
+    declared = data["scope"]
+    kind = _SCOPE_BY[declared["by"]]
+    scope: list[tuple[str, tuple[int, ...] | int]] = [] if kind is None else [(kind, tuple(sorted(declared[kind])))]
+    # The schema requires exclude_tag_ids with a tag scope and refuses it with any other, so absence here means
+    # a scope that cannot carry one. Each filter is recorded only when it filters: a standing scope names the
+    # filters Qualys applied, so a subscription recorded before they existed still matches the same read.
+    excluded = tuple(sorted(declared.get(EXCLUDE_TAG_IDS, ())))
+    if set(excluded) & set(declared.get("tag_ids", ())):
+        raise SettingsError("scope/exclude_tag_ids names a tag that scope/tag_ids also includes")
+    if excluded:
+        scope.append((EXCLUDE_TAG_IDS, excluded))
+    if declared[MAX_DAYS] is not None:
+        scope.append((MAX_DAYS, declared[MAX_DAYS]))
     networks = data["networks"]
     return Subscription(
         label=data["subscription"],
         key=subscription_key(api_host, data["subscription"]),
-        _scope=scope,
+        _scope=tuple(scope),
         _sources=sources,
         _integrations=tuple((name, bool(data["integrations"][name])) for name in INTEGRATIONS),
         _networks=(networks["default"], tuple(sorted((networks.get("vpcs") or {}).items()))) if networks["mode"] == "declared" else None,

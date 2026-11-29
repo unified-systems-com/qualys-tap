@@ -40,6 +40,16 @@ scripts/spawn-session.sh <label> --from 'git+https://github.com/unified-systems-
 
 The in-package `ci` record (`tap_plugin/qualys/boot/ci.boot.json`) installs exactly the plugins this one depends on: `computing_core`, `compliance_core` and `aws_core`. Run the tests in that stack with `pytest --pyargs tap_plugin.qualys`.
 
+## Upgrading to v0.16.0
+
+Every run configuration's `scope` declares two new settings. A configuration without them is refused when the run starts, so edit each one before upgrading.
+
+- `max_days_since_last_vm_scan` is required in every scope. A number of days reads only hosts scanned and processed within that many days. `null` reads hosts of any scan age, as before.
+- `exclude_tag_ids` is required with `"by": "tags"`, and refused with any other scope, because Qualys excludes a tag only alongside an include tag. A host with any one of the listed tags is left out. `[]` excludes nothing, as before.
+- Both are part of the standing scope. A host they leave out is withdrawn by the next complete read, and its detections are left as they were. Changing either one makes the next read complete, and that read withdraws nothing.
+- A configuration declaring `null` and `[]` reads exactly what v0.15.0 read, and the upgrade causes no scope change.
+- Before relying on the filters, run the observation command with `--max-days-since-last-vm-scan` or `--exclude-tag-ids`, and check the `scope-filters-accepted` ledger entry.
+
 ## Upgrading to v0.14.0
 
 v0.14.0 is a breaking release for TAP 0.6.

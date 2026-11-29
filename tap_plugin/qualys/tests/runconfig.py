@@ -3,8 +3,9 @@
 Tests describe a subscription the way an envelope used to, one dict holding the login and the run settings, and
 ``install`` splits it: the login goes behind a fake ``resolve_secret`` for ``qualys:acme``, the settings into the
 configuration ``config`` builds. Every setting the dict leaves out is written explicitly with the value a test
-means by leaving it out (all sources on but host assets, no integration, no scope, no networks), because the
-settings schema requires each one.
+means by leaving it out (all sources on but host assets, no integration, no scope, no networks, the account
+confirmed by the X-Powered-By header), because the settings schema requires each one; an envelope without a
+``gateway_host`` gets the platform's gateway, which the envelope schema requires.
 """
 
 import uuid
@@ -18,14 +19,15 @@ from tap_plugin.qualys.collectors import qualys_collector
 from tap_plugin.qualys.credential import KIND
 
 SECRET_REF = "qualys:acme"
-_ENVELOPE_FIELDS = ("api_host", "username", "password", "ca_bundle")
+_ENVELOPE_FIELDS = ("api_host", "gateway_host", "username", "password", "ca_bundle")
+GATEWAY = "https://gateway.qg2.apps.qualys.com"
 _SOURCES = {"detections": True, "knowledgebase": True, "tags": True, "host_assets": False}
 _current: dict[str, Any] = {"settings": {}, "secret_ref": SECRET_REF}
 
 
 def split(legacy: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     """(envelope data, settings) from one dict in the old envelope shape."""
-    data = {k: v for k, v in legacy.items() if k in _ENVELOPE_FIELDS}
+    data = {"gateway_host": GATEWAY, **{k: v for k, v in legacy.items() if k in _ENVELOPE_FIELDS}}
     scope = legacy.get("scope") or {}
     if "asset_group_ids" in scope:
         by: dict[str, Any] = {"by": "asset_groups", "asset_group_ids": scope["asset_group_ids"]}
@@ -40,6 +42,7 @@ def split(legacy: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         "sources": {**_SOURCES, **(legacy.get("sources") or {})},
         "integrations": {"aws": False, **(legacy.get("integrations") or {})},
         "networks": {"mode": "declared", **networks} if networks else {"mode": "none"},
+        "account": {"source": legacy.get("account_source", "powered_by")},
     }
     return data, settings
 

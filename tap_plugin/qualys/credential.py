@@ -3,7 +3,7 @@
 A qualys run reads one run configuration (req-qualys-run-configuration): its settings say which subscription,
 what is in scope, what a run reads and what it may write; its ``secret_ref`` names one envelope of scope ``qualys``
 and kind ``qualys_api_credential``, which holds only the login and what a liveness check needs to reach it (the
-API host and CA bundle) (req-qualys-connection, req-tap-cares-runconfig-credential). This module is the
+API host, the gateway host and CA bundle) (req-qualys-connection, req-tap-cares-runconfig-credential). This module is the
 consumer-side check the secrets spec leaves to the consumer (``req-tap-cares-secrets-validation``): it validates
 each against the plugin's own schema and derives the canonical API host and the subscription key.
 
@@ -33,6 +33,8 @@ SETTINGS_SCHEMA_PATH = Path(__file__).resolve().parent / "schemas" / "qualys_run
 SOURCES = ("detections", "knowledgebase", "tags", "host_assets")
 #: What a run may write beyond Qualys's own types, each declared on or off in the settings (req-qualys-aws).
 INTEGRATIONS = ("aws",)
+#: How a run may confirm which account its credential reached, declared in the settings (req-qualys-account-token).
+ACCOUNT_SOURCES = ("gateway_token", "powered_by", "none")
 #: The settings' scope choice -> the standing-scope kind it fills ("all" fills none).
 _SCOPE_BY = {"all": None, "asset_groups": "asset_group_ids", "tags": "tag_ids"}
 
@@ -56,12 +58,13 @@ class Credential:
 
     qualified: str
     api_host: str
+    gateway_host: str
     ca_bundle: str | None
     _username: str = field(repr=False)
     _password: str = field(repr=False)
 
     def __repr__(self) -> str:
-        return f"Credential(qualified={self.qualified!r}, api_host={self.api_host!r})"
+        return f"Credential(qualified={self.qualified!r}, api_host={self.api_host!r}, gateway_host={self.gateway_host!r})"
 
     @property
     def basic(self) -> tuple[str, str]:
@@ -79,6 +82,8 @@ class Subscription:
     _sources: tuple[tuple[str, bool], ...]
     _integrations: tuple[tuple[str, bool], ...]
     _networks: tuple[str, tuple[tuple[str, str], ...]] | None
+    #: How a run confirms which account the credential reached (req-qualys-account-token): one of ACCOUNT_SOURCES.
+    account_source: str
 
     @property
     def standing_scope(self) -> dict[str, list[int]]:
@@ -147,6 +152,10 @@ def _credential(qualified: str, scope: str, kind: str, raw: Mapping[str, Any]) -
         host = canonical_api_host(data["api_host"])
     except ValueError:
         raise CredentialError(qualified, "api_host is not a bare https API root (no userinfo, path, query or fragment)") from None
+    try:
+        gateway = canonical_api_host(data["gateway_host"])
+    except ValueError:
+        raise CredentialError(qualified, "gateway_host is not a bare https gateway root (no userinfo, path, query or fragment)") from None
     for name in ("username", "password"):
         try:
             data[name].encode("latin-1")
@@ -155,6 +164,7 @@ def _credential(qualified: str, scope: str, kind: str, raw: Mapping[str, Any]) -
     return Credential(
         qualified=qualified,
         api_host=host,
+        gateway_host=gateway,
         ca_bundle=data.get("ca_bundle"),
         _username=data["username"],
         _password=data["password"],
@@ -186,6 +196,7 @@ def subscription_from_settings(settings: Mapping[str, Any], api_host: str) -> Su
         _sources=sources,
         _integrations=tuple((name, bool(data["integrations"][name])) for name in INTEGRATIONS),
         _networks=(networks["default"], tuple(sorted((networks.get("vpcs") or {}).items()))) if networks["mode"] == "declared" else None,
+        account_source=data["account"]["source"],
     )
 
 

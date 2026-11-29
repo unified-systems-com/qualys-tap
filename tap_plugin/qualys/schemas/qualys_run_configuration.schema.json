@@ -10,7 +10,8 @@
     "scope",
     "sources",
     "integrations",
-    "networks"
+    "networks",
+    "account"
   ],
   "properties": {
     "subscription": {
@@ -187,6 +188,24 @@
           }
         }
       ]
+    },
+    "account": {
+      "description": "How a run confirms which Qualys account its credential reached (req-qualys-account-token, req-tap-cares-runconfig-credential-6). Declared every time, because the two sources name an account differently and a configuration must not switch between them by what happens to be present.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source"
+      ],
+      "properties": {
+        "source": {
+          "description": "gateway_token: log in once at the envelope's gateway_host and confirm the token's customerUuid. powered_by: confirm the subscription the X-Powered-By response header names, which Qualys Support enables per subscription. none: do not confirm the account. A source that yields nothing records ACCOUNT_UNCONFIRMED and the run reads on.",
+          "enum": [
+            "gateway_token",
+            "powered_by",
+            "none"
+          ]
+        }
+      }
     }
   }
 }

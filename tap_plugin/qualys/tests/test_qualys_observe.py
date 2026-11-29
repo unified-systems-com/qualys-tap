@@ -22,11 +22,13 @@ from tap_plugin.qualys import observe
 from tap_plugin.qualys.client import (
     DETECTION_DTD_PATH,
     DETECTION_PATH,
+    GATEWAY_AUTH_PATH,
     KNOWLEDGEBASE_DTD_PATH,
     KNOWLEDGEBASE_PATH,
     Exchange,
     ReadOnlyClient,
     TransportRefused,
+    check_gateway_auth,
     check_url,
 )
 
@@ -41,7 +43,20 @@ ACCOUNT_ATTRIBUTE = (
     "<ATTRIBUTE>\n<NAME><![CDATA[latest/dynamic/instance-identity/document/accountId]]></NAME>\n"
     f"<LAST_STATUS><![CDATA[Success]]></LAST_STATUS>\n<VALUE><![CDATA[{ACCOUNT}]]></VALUE>\n</ATTRIBUTE>\n"
 ).encode()
-SENSITIVE = ("10.0.1.15", "ip-10-0-1-15", "i-0abc123def4567890", ACCOUNT, PASSWORD, USER, "qualysapi", "us-east-1")
+GATEWAY = "https://gateway.qg2.apps.qualys.com"
+CUSTOMER = "4d1f0c5e-7a2b-4c3d-9e8f-0a1b2c3d4e5f"
+
+
+def _jwt(claims: dict[str, Any]) -> bytes:
+    """A compact JWT carrying these claims, unsigned in all but shape: the plugin never verifies the signature."""
+    def part(value: Any) -> str:
+        return base64.urlsafe_b64encode(json.dumps(value).encode()).rstrip(b"=").decode()
+
+    return f"{part({'alg': 'RS256', 'typ': 'JWT'})}.{part(claims)}.{'c2lnbmF0dXJl'}".encode()
+
+
+TOKEN = _jwt({"customerUuid": CUSTOMER, "customerIntId": 4242, "userName": USER, "exp": 1_900_000_000})
+SENSITIVE = ("10.0.1.15", "ip-10-0-1-15", "i-0abc123def4567890", ACCOUNT, PASSWORD, USER, "qualysapi", "us-east-1", CUSTOMER, "4242", TOKEN.decode())
 
 
 def _fixture(name: str) -> bytes:
@@ -78,6 +93,8 @@ class Router(HTTPAdapter):
         parts = urlsplit(request.url)
         query = parse_qs(parts.query)
         authenticated = "Authorization" in request.headers
+        if f"https://{parts.netloc}" == GATEWAY:
+            return self.overrides.get("gateway", (200, TOKEN)) if parts.path == GATEWAY_AUTH_PATH and request.method == "POST" else (404, b"")
         if parts.path == DETECTION_PATH:
             if query.get("truncation_limit") == ["1"]:
                 if "host_metadata" not in query:
@@ -120,7 +137,7 @@ def no_sockets(monkeypatch: pytest.MonkeyPatch) -> None:
 def secrets(tmp_path: Path) -> Path:
     root = tmp_path / "secrets"
     root.mkdir()
-    data = {"api_host": HOST, "username": USER, "password": PASSWORD}
+    data = {"api_host": HOST, "gateway_host": GATEWAY, "username": USER, "password": PASSWORD}
     (root / "acme.secret.json").write_text(json.dumps({"scope": "qualys", "key": "acme", "kind": "qualys_api_credential", "description": "test envelope", "data": data}))
     return root
 
@@ -147,7 +164,7 @@ def _ledger_lines(text: str) -> dict[str, tuple[str, str]]:
 class TestLedger:
     def test_ledger_is_valid_and_every_entry_has_a_check(self) -> None:
         ids = [e["id"] for e in observe.ledger()]
-        assert len(ids) == len(set(ids)) == 11
+        assert len(ids) == len(set(ids)) == 12
         assert set(ids) == set(observe.CHECKS)
 
     def test_every_entry_reported_with_an_outcome(self, secrets: Path, tmp_path: Path) -> None:
@@ -170,6 +187,22 @@ class TestLedger:
         assert lines["dtd-unauthenticated"] == (observe.SETTLED, "both served without a credential")
         assert lines["package-table-variants"][0] == observe.SETTLED and "plain" in lines["package-table-variants"][1]
         assert lines["cloud-provider-tags-shape"][0] == observe.NOT_REACHED
+        assert lines["gateway-token-identity"] == (observe.SETTLED, "customerUuid present; claim name(s) customerIntId, customerUuid, exp, userName")
+
+    @pytest.mark.spec("req-qualys-account-token-5")
+    def test_a_token_without_customer_uuid_contradicts_and_names_only_its_claims(self, secrets: Path, tmp_path: Path) -> None:
+        router = Router(gateway=(200, _jwt({"sub": CUSTOMER, "userName": USER})))
+        code, text = _run(secrets, tmp_path / "rec", router)
+        assert code == 0
+        assert _ledger_lines(text)["gateway-token-identity"] == (observe.CONTRADICTED, "no customerUuid of the expected shape; claim name(s) sub, userName")
+        assert CUSTOMER not in text and USER not in text
+
+    @pytest.mark.spec("req-qualys-account-token-5")
+    def test_a_refused_gateway_login_is_not_reached(self, secrets: Path, tmp_path: Path) -> None:
+        code, text = _run(secrets, tmp_path / "rec", Router(gateway=(401, b'{"error": "bad credentials"}')))
+        assert code == 0
+        assert _ledger_lines(text)["gateway-token-identity"] == (observe.NOT_REACHED, "the gateway login gave no token")
+        assert "gateway-login                  HTTP 401" in text
 
     def test_contradictions_are_reported(self, secrets: Path, tmp_path: Path) -> None:
         router = Router(
@@ -237,7 +270,7 @@ class TestLedger:
         monkeypatch.setitem(observe.CHECKS, "eos-warning-shape", broken)
         lines = _ledger_lines(_run(secrets, tmp_path / "rec", Router())[1])
         assert lines["eos-warning-shape"] == (observe.NOT_REACHED, "the check failed (KeyError)")
-        assert len(lines) == 11
+        assert len(lines) == 12
 
 
 @pytest.mark.spec("req-qualys-observe-1")
@@ -245,15 +278,21 @@ class TestOnlyAllowlisted:
     def test_every_request_is_an_allowlisted_get(self, secrets: Path, tmp_path: Path) -> None:
         router = Router(dtd_anonymous=(401, b"<html>unauthorized</html>"))  # so the credentialed DTD reads are sent too
         _run(secrets, tmp_path / "rec", router)
-        assert len(router.seen) >= 9
-        for request in router.seen:
+        gateway = [r for r in router.seen if (r.url or "").startswith(GATEWAY)]
+        reads = [r for r in router.seen if r not in gateway]
+        assert len(reads) >= 9
+        for request in reads:
             assert request.method == "GET" and request.body is None
             check_url(request.url or "", HOST)
+        # The one request to another host: the gateway login, once, of exactly its shape (req-qualys-account-token).
+        (login,) = gateway
+        assert login.method == "POST" and "Authorization" not in login.headers
+        check_gateway_auth(login.url or "", login.body, GATEWAY)
 
     def test_anonymous_requests_only_reach_the_dtds(self, secrets: Path, tmp_path: Path) -> None:
         router = Router()
         _run(secrets, tmp_path / "rec", router)
-        anonymous = [urlsplit(r.url).path for r in router.seen if "Authorization" not in r.headers]
+        anonymous = [urlsplit(r.url).path for r in router.seen if "Authorization" not in r.headers and not (r.url or "").startswith(GATEWAY)]
         assert sorted(anonymous) == sorted([DETECTION_DTD_PATH, KNOWLEDGEBASE_DTD_PATH])
 
     def test_anonymous_client_refuses_any_other_read(self) -> None:
@@ -292,7 +331,8 @@ class TestLocalAndPrivate:
         for directory in (tmp_path / "rec", tmp_path / "rec" / "acme", run):
             assert stat.S_IMODE(directory.stat().st_mode) == 0o700
         files = sorted(run.iterdir())
-        assert len(files) == len(router.seen)
+        # Every exchange is recorded but the gateway login, whose answer is a live token.
+        assert len(files) == len(router.seen) - 1
         basic = base64.b64encode(f"{USER}:{PASSWORD}".encode())
         for path in files:
             assert stat.S_IMODE(path.stat().st_mode) == 0o600
@@ -301,7 +341,7 @@ class TestLocalAndPrivate:
             meta = json.loads(header)
             assert {"step", "url", "status", "response_headers", "request_header_names"} <= set(meta)
             assert not any(k.lower() == "set-cookie" for k in meta["response_headers"])
-            assert PASSWORD.encode() not in raw and basic not in raw and b"QualysSession" not in raw
+            assert PASSWORD.encode() not in raw and basic not in raw and b"QualysSession" not in raw and TOKEN not in raw
         probe = json.loads(files[0].read_bytes().partition(b"\n\n")[0])
         assert probe["step"] == "probe" and "Authorization" in probe["request_header_names"]
         assert files[0].read_bytes().partition(b"\n\n")[2] == _without(_page(), b"<WARNING>", b"</WARNING>")
@@ -327,7 +367,7 @@ class TestLocalAndPrivate:
         assert code == 0 and "knowledgebase-1                not read: ReadFailed" in text
         (run,) = list((tmp_path / "rec" / "acme").iterdir())
         files = sorted(run.iterdir())
-        assert len(files) == len(router.seen)
+        assert len(files) == len(router.seen) - 1  # every exchange but the gateway login
         (kb,) = [f for f in files if f.name.endswith("-knowledgebase-1.rec")]
         header, _, body = kb.read_bytes().partition(b"\n\n")
         meta = json.loads(header)

@@ -11,10 +11,13 @@ The import is several batches, each its own transaction, with the seal last (req
 The settings switch the detections, the knowledge base, the tags and the host assets on or off, each declared
 (req-qualys-sources); a source switched off is recorded on the run as not read.
 
-Which account the credential reached (req-tap-cares-runconfig-credential-6): Qualys names it only in the
-optional ``X-Powered-By`` response header, which Qualys Support enables per subscription. When the header is
-there the run confirms it with core before any batch, so a credential that reaches another subscription ends
-the run misconfigured; when it is not, the run says so (ACCOUNT_UNCONFIRMED) and reads on.
+Which account the credential reached (req-tap-cares-runconfig-credential-6, req-qualys-account-token): no Qualys
+response body names it. The settings declare where the run learns it: ``gateway_token``, the customer a gateway
+login's token names; ``powered_by``, the subscription the optional ``X-Powered-By`` response header names, which
+Qualys Support enables per subscription; or ``none``. The identity is prefixed by its source, so the two never
+compare as one. When the source yields one the run confirms it with core before any batch, so a credential that
+reaches another account ends the run misconfigured; when it yields none the run says so (ACCOUNT_UNCONFIRMED) and
+reads on.
 """
 
 from datetime import UTC, datetime
@@ -27,7 +30,7 @@ from tap_cares.secrets.models import SecretRef
 from tap_cares.secrets.registry import resolve_secret
 
 from tap_plugin.qualys import live
-from tap_plugin.qualys.client import ReadOnlyClient, Response, account_identity
+from tap_plugin.qualys.client import ReadFailed, ReadOnlyClient, Response, TransportRefused, account_identity, gateway_token_claims
 from tap_plugin.qualys.credential import (
     KIND,
     Credential,
@@ -56,9 +59,12 @@ _SITE_SUBSCRIPTION_FAILED = "6a7a"
 _SITE_TAGS_INCOMPLETE = "c0d1"
 _SITE_ACCOUNT_CONFIRMED = "9d42"
 _SITE_ACCOUNT_UNCONFIRMED = "5be1"
+_SITE_ACCOUNT_NOT_CHECKED = "a6f0"
 
 #: Tests replace this to serve recorded responses; the default is the real transport.
 client_factory = ReadOnlyClient
+#: Tests replace this to answer the gateway login; the default is the real one (req-qualys-account-token).
+gateway_factory = gateway_token_claims
 
 
 def _resolve(config: CollectorConfig) -> tuple[Credential, Subscription]:
@@ -142,20 +148,48 @@ class QualysCollector(CollectorBase):
         self.summary = line
         self.record_info(_SITE_RUN_FINISHED, "RUN_FINISHED", self.summary)
 
-    def _confirm_account(self, credential: Credential, client: Any) -> None:
-        """Confirm with core which subscription the credential reached, before any batch (credential-6)."""
-        identity = account_identity(getattr(client, "powered_by", None))
-        if identity is None:
+    def _confirm_account(self, credential: Credential, subscription: Subscription, client: Any) -> None:
+        """Confirm with core which account the credential reached, from the declared source, before any batch."""
+        source = subscription.account_source
+        data: dict[str, Any] = {"credential": credential.qualified, "source": source}
+        if source == "none":
+            self.record_info(_SITE_ACCOUNT_NOT_CHECKED, "ACCOUNT_NOT_CHECKED", f"{credential.qualified}: the configuration declares no account check.", message_data=data)
+            return
+        if source == "powered_by":
+            value = account_identity(getattr(client, "powered_by", None))
+            why = "Qualys sent no X-Powered-By header of the documented shape; Qualys Support enables the header per subscription"
+        else:
+            value, why = self._gateway_customer(credential, data)
+        if value is None:
             self.record_warn(
                 _SITE_ACCOUNT_UNCONFIRMED,
                 "ACCOUNT_UNCONFIRMED",
-                f"{credential.qualified}: Qualys sent no X-Powered-By header, so which subscription this credential reached is not confirmed; "
-                "Qualys Support enables the header per subscription.",
-                message_data={"credential": credential.qualified},
+                f"{credential.qualified}: {why}, so which account this credential reached is not confirmed.",
+                message_data=data,
             )
             return
+        identity = f"{source}:{value}"
         self.confirm_account(identity)
-        self.record_info(_SITE_ACCOUNT_CONFIRMED, "ACCOUNT_CONFIRMED", f"{credential.qualified}: Qualys reported subscription {identity}.", message_data={"credential": credential.qualified, "account": identity})
+        self.record_info(_SITE_ACCOUNT_CONFIRMED, "ACCOUNT_CONFIRMED", f"{credential.qualified}: Qualys reported account {identity}.", message_data={**data, "account": identity})
+
+    def _gateway_customer(self, credential: Credential, data: dict[str, Any]) -> tuple[str | None, str]:
+        """The customerUuid the gateway login's token names, or None and why not; the token never leaves the client."""
+        username, password = credential.basic
+        try:
+            claims = run_with_ceiling(
+                lambda: gateway_factory(credential.gateway_host, username, password, ca_bundle=credential.ca_bundle),
+                live.READ_CEILING_SECONDS,
+                name="qualys-gateway-login",
+            )
+        except (ReadFailed, TransportRefused, CeilingExceeded) as exc:
+            # The message is the transport's own, which names a status or an error type and never a value.
+            reason = str(exc) if not isinstance(exc, CeilingExceeded) else "the gateway login did not finish within its ceiling"
+            data["gateway"] = reason
+            return None, f"the gateway login gave no token ({reason})"
+        data["claims"] = list(claims.names)
+        if claims.customer_uuid is None:
+            return None, "the gateway token carries no customerUuid claim of the expected shape"
+        return claims.customer_uuid, ""
 
     def _collect(self, credential: Credential, subscription: Subscription) -> str | None:
         started = datetime.now(UTC)
@@ -168,7 +202,7 @@ class QualysCollector(CollectorBase):
         except live.ProbeFailed as exc:
             self.record_error(_SITE_PROBE_FAILED, "PROBE_FAILED", f"{credential.qualified}: {exc}; nothing was written for it.", message_data={"credential": credential.qualified})
             return None
-        self._confirm_account(credential, client)
+        self._confirm_account(credential, subscription, client)
         detections_on = "detections" not in got.switched_off
         if detections_on and not got.walk_complete:
             self.record_warn(_SITE_WALK_INCOMPLETE, "WALK_INCOMPLETE", f"{credential.qualified}: the detection walk did not reach its end; what was read is written and the watermark stays.", message_data={"credential": credential.qualified})

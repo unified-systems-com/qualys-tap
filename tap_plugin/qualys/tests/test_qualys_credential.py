@@ -16,10 +16,11 @@ from tap_plugin.qualys.identity import subscription_key
 PASSWORD = "".join(["hunter", "-", "two", "-", "pw"])
 USER = "acme" + "_ro"
 HOST = "https://qualysapi.qg2.apps.qualys.com"
+GATEWAY = "https://gateway.qg2.apps.qualys.com"
 
 
 def _data(**overrides: Any) -> dict[str, Any]:
-    data: dict[str, Any] = {"api_host": HOST, "username": USER, "password": PASSWORD}
+    data: dict[str, Any] = {"api_host": HOST, "gateway_host": GATEWAY, "username": USER, "password": PASSWORD}
     data.update(overrides)
     return {k: v for k, v in data.items() if v is not None}
 
@@ -42,6 +43,10 @@ class TestValid:
         _write(tmp_path, "acme", _data(api_host="HTTPS://QualysAPI.qg2.apps.qualys.com/"))
         c = _one(tmp_path)
         assert c.api_host == HOST and c.basic == (USER, PASSWORD) and c.ca_bundle is None
+
+    def test_the_gateway_host_is_declared_and_canonical(self, tmp_path: Path) -> None:
+        _write(tmp_path, "acme", _data(gateway_host="HTTPS://Gateway.QG2.apps.qualys.com/"))
+        assert _one(tmp_path).gateway_host == GATEWAY
 
     def test_ca_bundle(self, tmp_path: Path) -> None:
         _write(tmp_path, "acme", _data(ca_bundle="/etc/ssl/qualys.pem"))
@@ -69,9 +74,20 @@ class TestRefused:
         assert usable == [] and error.qualified == "qualys:acme"
 
     @pytest.mark.parametrize(
+        "gateway_host",
+        ["http://gateway.qg2.apps.qualys.com", "https://u:p@gateway.qg2.apps.qualys.com", "https://gateway.qg2.apps.qualys.com/auth",
+         "https://gateway.qg2.apps.qualys.com?x=1"],
+    )
+    def test_a_gateway_host_not_a_bare_https_root(self, tmp_path: Path, gateway_host: str) -> None:
+        _write(tmp_path, "acme", _data(gateway_host=gateway_host))
+        usable, (error,) = cred.discover(tmp_path)
+        assert usable == [] and error.qualified == "qualys:acme"
+
+    @pytest.mark.parametrize(
         "data",
         # A run setting in the envelope is refused: it belongs to the run configuration (req-qualys-run-configuration).
-        [_data(extra="x"), _data(password=None), _data(ca_bundle="relative.pem"), _data(subscription="acme-prod"),
+        # The gateway host is required: it is declared, never derived from the API host (req-qualys-account-token).
+        [_data(extra="x"), _data(password=None), _data(gateway_host=None), _data(ca_bundle="relative.pem"), _data(subscription="acme-prod"),
          _data(scope={"tag_ids": [2]}), _data(sources={"tags": False})],
     )
     def test_strict_schema(self, tmp_path: Path, data: dict[str, Any]) -> None:
@@ -130,6 +146,7 @@ def _settings(**overrides: Any) -> dict[str, Any]:
         "sources": {"detections": True, "knowledgebase": True, "tags": True, "host_assets": False},
         "integrations": {"aws": False},
         "networks": {"mode": "none"},
+        "account": {"source": "gateway_token"},
     }
     settings.update(overrides)
     return {k: v for k, v in settings.items() if v is not None}
@@ -164,12 +181,17 @@ class TestSettings:
             _settings(subscription=None), _settings(scope=None), _settings(sources=None), _settings(integrations=None), _settings(networks=None),
             _settings(sources={"detections": True}), _settings(integrations={}), _settings(scope={}), _settings(scope={"by": "tags"}),
             _settings(scope={"by": "tags", "tag_ids": []}), _settings(networks={"mode": "declared"}), _settings(subscription="has space"),
-            _settings(extra="x"),
+            _settings(extra="x"), _settings(account=None), _settings(account={}), _settings(account={"source": "header"}),
         ],
     )
     def test_strict_schema(self, settings: dict[str, Any]) -> None:
         with pytest.raises(cred.SettingsError, match="settings do not match"):
             cred.subscription_from_settings(settings, HOST)
+
+    @pytest.mark.spec("req-qualys-account-token-3")
+    @pytest.mark.parametrize("source", cred.ACCOUNT_SOURCES)
+    def test_the_account_source_is_carried_as_declared(self, source: str) -> None:
+        assert cred.subscription_from_settings(_settings(account={"source": source}), HOST).account_source == source
 
     def test_every_source_off_is_refused(self) -> None:
         with pytest.raises(cred.SettingsError, match="nothing to read"):
@@ -192,9 +214,9 @@ def test_every_schema_field_is_described(path: Path) -> None:
 
 
 def test_the_liveness_fields_are_not_masked() -> None:
-    # The API host and CA bundle are what a liveness check needs; the masker leaves only these readable.
+    # The API host, the gateway host and the CA bundle are what a liveness check needs; the masker leaves only these readable.
     props = json.loads(cred.SCHEMA_PATH.read_text())["properties"]
-    assert {name for name, sub in props.items() if sub.get("x-tap-secret") is False} == {"api_host", "ca_bundle"}
+    assert {name for name, sub in props.items() if sub.get("x-tap-secret") is False} == {"api_host", "gateway_host", "ca_bundle"}
 
 
 def test_the_example_template_validates() -> None:

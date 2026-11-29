@@ -1,14 +1,16 @@
 """The observation command: record what one Qualys subscription returns, and settle the ledger (req-qualys-observe).
 
 For whoever first tests the plugin against a real subscription. It reads through the same read-only client as
-the collector, so nothing but an allowlisted GET can leave, in a fixed order:
+the collector, so nothing but an allowlisted read, and the one guarded gateway login, can leave, in a fixed order:
 
 1. the probe (one host);
 2. one full detection page;
 3. the knowledge-base records for that page's QIDs;
 4. two comparison reads the ledger needs: one host without ``host_metadata``, and, when the page holds an
    ignored or disabled detection, the same page without ``include_ignored`` and ``include_disabled``;
-5. the two output DTDs, first with no credential, then with one if that was refused.
+5. the two output DTDs, first with no credential, then with one if that was refused;
+6. the gateway login (req-qualys-account-token): one POST to the envelope's gateway host, whose token is decoded
+   for its claim names and dropped. It is the one exchange not saved: its body is a live token.
 
 Every response is saved as one file under a private directory (owner-only, outside any repository): a JSON
 header line with the URL, status, response headers minus ``Set-Cookie`` and the names of the request headers,
@@ -49,6 +51,7 @@ from tap_plugin.qualys import live
 from tap_plugin.qualys.client import (
     DETECTION_DTD_PATH,
     DETECTION_PATH,
+    GATEWAY_AUTH_PATH,
     KNOWLEDGEBASE_DTD_PATH,
     KNOWLEDGEBASE_PATH,
     THROTTLE_CODES,
@@ -56,8 +59,10 @@ from tap_plugin.qualys.client import (
     ReadFailed,
     ReadOnlyClient,
     Response,
+    TokenClaims,
     TransportRefused,
     _return_code,
+    gateway_token_claims,
 )
 from tap_plugin.qualys.credential import SCOPE, Credential, discover
 from tap_plugin.qualys.parse import DetectionPage, KnowledgeBasePage, PageRefused, parse_detection_page, parse_knowledgebase_page
@@ -249,6 +254,8 @@ class Observation:
     flagged: set[tuple[str, str]] = field(default_factory=set)
     dtd_anonymous: dict[str, int | None] = field(default_factory=dict)
     dtd_served: dict[str, bool] = field(default_factory=dict)
+    #: The gateway token's claims (names and customerUuid only); None when the login was not made or failed.
+    token: TokenClaims | None = None
 
 
 Get = Callable[[str, str], Response]
@@ -305,11 +312,17 @@ def plan(credential: Credential, standing_scope: dict[str, list[int]] | None = N
         f"no-metadata: GET {DETECTION_PATH}, one host, without host_metadata",
         f"without-flags: GET {DETECTION_PATH}, the same page without include_ignored and include_disabled (only when the page holds one)",
         f"DTDs: GET {DETECTION_DTD_PATH} and {KNOWLEDGEBASE_DTD_PATH}, with no credential, then with one if refused",
+        f"gateway login: POST {GATEWAY_AUTH_PATH} on the envelope's gateway host, once; the token's claim names are kept, the token is not",
     ]
 
 
 def run_reads(
-    credential: Credential, client: ReadOnlyClient, anonymous: ReadOnlyClient, recorder: Recorder, standing_scope: dict[str, list[int]] | None = None
+    credential: Credential,
+    client: ReadOnlyClient,
+    anonymous: ReadOnlyClient,
+    recorder: Recorder,
+    standing_scope: dict[str, list[int]] | None = None,
+    gateway_login: Callable[[], TokenClaims] | None = None,
 ) -> Observation:
     """Every read, in the documented order. A failed read is a step outcome, never an exception.
 
@@ -372,6 +385,17 @@ def run_reads(
                 obs.dtd_anonymous[name] = 200
             obs.dtd_served[name] = obs.dtd_served.get(name, False) or served
             break  # a 200 ends this DTD's reads, a DTD or not: the credential follows only a 401 or 403
+
+    if gateway_login is None:
+        obs.steps.append(Step("gateway-login", "skipped", "no gateway login was given"))
+        return obs
+    try:
+        obs.token = _ceiling("qualys-observe-gateway-login", gateway_login)
+    except (ReadFailed, TransportRefused, CeilingExceeded) as exc:
+        # The transport's messages name a status or an error type, never a value.
+        obs.steps.append(Step("gateway-login", _failure(exc), safe(str(exc))))
+        return obs
+    obs.steps.append(Step("gateway-login", "a token", f"{len(obs.token.names)} claim(s)"))
     return obs
 
 
@@ -572,6 +596,14 @@ def _paths(node: Element, prefix: str) -> set[str]:
     return out
 
 
+def check_gateway_token_identity(obs: Observation, recorder: Recorder) -> tuple[str, str]:
+    if obs.token is None:
+        return NOT_REACHED, "the gateway login gave no token"
+    if obs.token.customer_uuid is not None:
+        return SETTLED, f"customerUuid present; claim name(s) {_names(obs.token.names)}"
+    return CONTRADICTED, f"no customerUuid of the expected shape; claim name(s) {_names(obs.token.names) if obs.token.names else '(none)'}"
+
+
 CHECKS: dict[str, Check] = {
     "subscription-identity": check_subscription_identity,
     "ec2-account-attribute": check_ec2_account_attribute,
@@ -584,6 +616,7 @@ CHECKS: dict[str, Check] = {
     "eos-warning-shape": check_eos_warning_shape,
     "package-table-variants": check_package_table_variants,
     "cloud-provider-tags-shape": check_cloud_provider_tags_shape,
+    "gateway-token-identity": check_gateway_token_identity,
 }
 
 
@@ -678,7 +711,8 @@ def main(argv: list[str] | None = None, *, out: TextIO = sys.stdout, adapter: HT
         # No transient retries: the command records what Qualys answered, and a retry would hide the first answer.
         client = ReadOnlyClient(credential.api_host, username, password, ca_bundle=credential.ca_bundle, adapter=adapter, observer=recorder, retry_transient=False)
         anonymous = ReadOnlyClient.anonymous(credential.api_host, ca_bundle=credential.ca_bundle, adapter=adapter, observer=recorder, retry_transient=False)
-        obs = run_reads(credential, client, anonymous, recorder, standing_scope)
+        gateway_login = functools.partial(gateway_token_claims, credential.gateway_host, username, password, ca_bundle=credential.ca_bundle, adapter=adapter)
+        obs = run_reads(credential, client, anonymous, recorder, standing_scope, gateway_login)
     finally:
         directory.close()
     report(credential, directory.path, obs, recorder, out)

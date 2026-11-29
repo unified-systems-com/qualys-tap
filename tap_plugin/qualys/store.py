@@ -132,6 +132,30 @@ class GridStore:
             held.add(tuple(values[name] for name in names))
         return held & keys
 
+    def contained_interfaces(self, keys: Iterable[tuple[str, str]]) -> dict[tuple[str, str], tuple[str, list[str]]] | None:
+        """Of these computing_core host keys, the live hosts held, each with the live interfaces it contains by
+        ``CONTAINS_NETWORK_INTERFACE``; None without computing_core."""
+        from tap_grid.models import Edge
+        from tap_grid.natural_key import constituting_properties
+        from tap_grid.registry import get_model_class
+
+        try:
+            model = get_model_class("computing_core__host")
+        except (KeyError, LookupError):
+            return None
+        keys = set(keys)
+        if not keys:
+            return {}
+        names = model.NATURAL_KEY
+        out: dict[tuple[str, str], tuple[str, list[str]]] = {}
+        for row in model.objects.filter(stable_id__in={k[1] for k in keys}).select_related("entity"):
+            values = constituting_properties(names, {"stable_id": row.stable_id}, row.entity.dimensions)
+            key = (values[names[0]], values[names[1]])
+            if key in keys:
+                contained = Edge.objects.filter(from_entity_id=row.entity_id, edge_type="CONTAINS_NETWORK_INTERFACE__computing_core")
+                out[key] = (str(row.entity_id), sorted(str(e) for e in contained.values_list("to_entity_id", flat=True)))
+        return out
+
     def has_edge_type(self, slug: str) -> bool:
         from tap_grid.constraints import get_edge_type_constraints
 

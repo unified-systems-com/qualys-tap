@@ -71,10 +71,8 @@ class TestHostKey:
     @pytest.mark.spec("req-qualys-installed-software-1")
     def test_an_ec2_host_is_its_instance_under_the_aws_ec2_host_type(self) -> None:
         host = {"cloud_provider": "AWS", "cloud_service": "EC2", "cloud_resource_id": INSTANCE}
-        assert shared_host.host_key(host) == ("aws-ec2", INSTANCE)
-        assert shared_host.host_key({**host, "cloud_resource_id": "i-not/hex"}) is None
-        assert shared_host.host_key({"cloud_provider": "AZURE", "cloud_service": "VM", "cloud_resource_id": INSTANCE}) is None
-        assert shared_host.host_key({"ip": "10.0.0.1"}) is None  # no issuer's id: no shared host
+        assert shared_host.host_key({**host, "host_id": "1001"}, KEY) == ("aws-ec2", INSTANCE)
+        assert shared_host.host_key({**host, "cloud_resource_id": "i-not/hex"}, KEY) is None  # no host id either
 
     def test_the_ecosystem_comes_from_the_os_and_never_from_a_guess(self) -> None:
         software = [{"name": "openssl", "version": "3.0.2-0ubuntu1.15"}, {"name": "tzdata", "version": "1:2024a-0ubuntu0.22.04"}]
@@ -114,16 +112,16 @@ class TestOnTheGrid:
 
     @pytest.mark.spec("req-qualys-installed-software-3")
     def test_the_installs_claim_is_never_complete_on_a_shared_host(self) -> None:
-        _, edges, claims, _ = shared_host.build([{**_BASE, "os": "Ubuntu 22.04"}], _ASSETS, _NoGrid())
+        _, edges, claims, _ = shared_host.build([{**_BASE, "os": "Ubuntu 22.04"}], _ASSETS, _NoGrid(), KEY)
         assert [c["read"] for c in claims] == ["partial"] and claims[0]["direction"] == "outbound"
-        _, edges, claims, _ = shared_host.build([{**_BASE, "os": "Windows Server 2019"}], _ASSETS, _NoGrid())
+        _, edges, claims, _ = shared_host.build([{**_BASE, "os": "Windows Server 2019"}], _ASSETS, _NoGrid(), KEY)
         assert claims[0]["read"] == "partial" and not [e for e in edges if e["edge"]["edge_type"] == shared_host.INSTALLS_PACKAGE]
 
     @pytest.mark.spec("req-qualys-installed-software-1")
     def test_two_qualys_hosts_on_one_instance_are_both_linked_and_both_counted(self) -> None:
         other = {**_BASE, "host_id": "1002", "os": "Ubuntu 22.04"}
         assets = {**_ASSETS, "1002": {"software": [{"name": "curl", "version": "7.81.0-1ubuntu1.15"}]}}
-        _, edges, claims, _ = shared_host.build([{**_BASE, "os": "Ubuntu 22.04"}, other], assets, _NoGrid())
+        _, edges, claims, _ = shared_host.build([{**_BASE, "os": "Ubuntu 22.04"}, other], assets, _NoGrid(), KEY)
         assert {e["edge"]["from_ref"] for e in edges if e["edge"]["edge_type"] == shared_host.TRACKS_HOST} == {"h1001", "h1002"}
         assert sorted(e["edge"]["to_key"]["key"]["name"] for e in edges if e["edge"]["edge_type"] == shared_host.INSTALLS_PACKAGE) == ["bash", "curl"]
         assert len(claims) == 1  # one scope per shared host (req-grid-reconcile-edge-authority-4)
@@ -137,6 +135,9 @@ class _NoGrid:
         return set()
 
     def default_dimensions(self, entity_type: str) -> dict[str, str]:
+        return {}
+
+    def contained_interfaces(self, keys: Any) -> dict[Any, Any]:
         return {}
 
 

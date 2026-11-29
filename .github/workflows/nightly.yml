@@ -11,7 +11,7 @@ permissions:
   contents: read
 jobs:
   nightly:
-    uses: unified-systems-com/tap/.github/workflows/plugin-nightly.yml@9006ac12107c406fbf12a650dd4e8eb6492e86c9
+    uses: unified-systems-com/tap/.github/workflows/plugin-nightly.yml@62c4606957377f05692d46e86e4c96badd1c303c
     # Required on this job: GitHub checks every job of the called tree against this grant before
     # starting. security-events: write is plugin-ci's SARIF upload; issues: write is the owner-issue
     # job, the only write in the tree.

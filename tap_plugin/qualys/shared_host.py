@@ -92,18 +92,21 @@ def _stable_id_length() -> int:
     return get_model_class(HOST_TYPE)._meta.get_field("stable_id").max_length
 
 
-def run_keys(hosts: Iterable[dict[str, Any]], subscription: str) -> dict[str, tuple[str, str] | None]:
-    """Each Qualys host id in the run, keyed once: an EC2 id any of its records reports wins over every other record.
+def run_records(hosts: Iterable[dict[str, Any]], subscription: str) -> dict[str, tuple[tuple[str, str] | None, dict[str, Any]]]:
+    """Each Qualys host id in the run once, as (its key, the record it is written from): a record that names the EC2
+    instance wins over every other record of that host id, else the first record does.
 
     A host id can appear in more than one record of a run (a repeat across pages). Keyed record by record, one such
-    record could name the instance and another not, writing both identities for one machine (PR #107 review).
+    record could name the instance and another not, writing both identities for one machine; and the record the
+    key came from is the one whose VPC, OS and interfaces describe it (PR #107 review, rounds 1 and 2).
     """
-    out: dict[str, tuple[str, str] | None] = {}
+    out: dict[str, tuple[tuple[str, str] | None, dict[str, Any]]] = {}
     for host in hosts:
         host_id = host.get("host_id") or ""
         key = host_key(host, subscription)
-        if host_id not in out or (key is not None and key[0] == EC2_HOST_TYPE):
-            out[host_id] = key
+        held = out.get(host_id)
+        if held is None or (key is not None and key[0] == EC2_HOST_TYPE and (held[0] is None or held[0][0] != EC2_HOST_TYPE)):
+            out[host_id] = (key, host)
     return out
 
 
@@ -133,7 +136,7 @@ def retirements(hosts: Iterable[dict[str, Any]], assets: dict[str, dict[str, Any
     and the interfaces it contains, which are keyed to it and would otherwise outlive it. Its edges end with it.
     """
     replaced = set()
-    for host_id, key in run_keys(hosts, subscription).items():
+    for host_id, (key, _) in run_records(hosts, subscription).items():
         if key is not None and key[0] == EC2_HOST_TYPE and _carries(assets.get(host_id)):
             old = qualys_host_key(subscription, host_id)
             if old is not None:
@@ -263,15 +266,10 @@ def build(hosts: Iterable[dict[str, Any]], assets: dict[str, dict[str, Any]], gr
     exposed: dict[tuple[str, str], set[tuple[str, str, str, int]]] = {}
     undeclared = 0
     unkeyable = 0
-    hosts = list(hosts)
-    keys = run_keys(hosts, subscription)
-    done: set[str] = set()
-    for host in hosts:
-        asset = assets.get(host.get("host_id") or "")
-        if asset is None or not _carries(asset) or host["host_id"] in done:
-            continue  # nothing read this run that the shared host carries, or a repeat of a host already written
-        done.add(host["host_id"])
-        key = keys[host["host_id"]]
+    for host_id, (key, host) in run_records(hosts, subscription).items():
+        asset = assets.get(host_id)
+        if asset is None or not _carries(asset):
+            continue  # nothing read this run that the shared host carries
         if key is None:
             unkeyable += 1  # a host id that is not digits, or a key longer than computing_core stores
             continue

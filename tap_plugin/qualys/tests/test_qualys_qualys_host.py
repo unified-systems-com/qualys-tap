@@ -78,12 +78,13 @@ class TestTheKey:
     @pytest.mark.spec("req-qualys-installed-software-6")
     def test_a_host_repeated_with_and_without_its_instance_is_keyed_once_by_it(self) -> None:
         ec2 = {"host_id": "1001", "cloud_provider": "AWS", "cloud_service": "EC2", "cloud_resource_id": INSTANCE, "os": "Ubuntu 22.04"}
-        bare = {"host_id": "1001", "os": "Ubuntu 22.04"}
+        bare = {"host_id": "1001", "os": "Windows Server 2019"}  # a stale record: the EC2 record's OS must decide the packages
         assets = {"1001": {"software": [{"name": "bash", "version": "5.1-6ubuntu1"}]}}
         for hosts in ([bare, ec2], [ec2, bare]):
             nodes, edges, _, _ = shared_host.build(hosts, assets, _Grid(), KEY)
             assert [n["node"]["stable_id"] for n in nodes if n["entity"]["entity_type"] == shared_host.HOST_TYPE] == [INSTANCE]
             assert len([e for e in edges if e["edge"]["edge_type"] == shared_host.TRACKS_HOST]) == 1
+            assert [e["edge"]["to_key"]["key"]["name"] for e in edges if e["edge"]["edge_type"] == shared_host.INSTALLS_PACKAGE] == ["bash"]
             retired = shared_host.retirements(hosts, assets, _Grid(held=True), KEY)
             assert [(t["entity_id"], t["entity_type"]) for t in retired] == [("old", shared_host.HOST_TYPE)]
 

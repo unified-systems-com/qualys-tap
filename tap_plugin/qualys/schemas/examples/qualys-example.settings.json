@@ -1,6 +1,6 @@
 {
   "subscription": "acme-prod",
-  "scope": {"by": "tags", "tag_ids": [1]},
+  "scope": {"by": "tags", "tag_ids": [1], "exclude_tag_ids": [], "max_days_since_last_vm_scan": 90},
   "sources": {"detections": true, "knowledgebase": true, "tags": true, "host_assets": false},
   "integrations": {"aws": false},
   "networks": {"mode": "declared", "default": "corp"},

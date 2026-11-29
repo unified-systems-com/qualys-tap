@@ -67,6 +67,7 @@ Eight consequences shape v0:
 | --- | --- | --- | --- |
 | req-qualys-connection | [Connection And Credential](#connection-and-credential) | In Development | One operator-owned envelope per login: API host, Reader credential, optional CA bundle; never fields on a node |
 | req-qualys-run-configuration | [Run Configuration](#run-configuration) | In Development | A run reads one configuration: its settings name the subscription, scope, sources, integrations and networks and the account source, every one declared; its `secret_ref` names the envelope; the account Qualys reports is confirmed before any batch |
+| req-qualys-scope-filters | [Scope Filters](#scope-filters) | In Development | The standing scope declares a scan age and, with a tag scope, tags to exclude; Qualys applies both, and a host they leave out is withdrawn by a complete read |
 | req-qualys-account-token | [The Account From A Gateway Token](#the-account-from-a-gateway-token) | In Development | A configuration whose account source is `gateway_token` logs in once at the declared gateway host and confirms the customer its token names before any batch; the token is decoded for that and dropped |
 | req-qualys-transport | [The Read-Only Transport](#the-read-only-transport) | In Development | One `send` that admits only enumerated read operations, bound to the API host; serial calls; 409 classified by code; bounded input; `defusedxml` |
 | req-qualys-probe | [Probe And Provenance](#probe-and-provenance) | In Development | A one-host first page confirms the credential and version; rate-limit headers and end-of-support text recorded on the run |
@@ -149,7 +150,7 @@ What one run reads. Core's run configuration (`tap_cares/specs/spec-tap-cares-ru
 The collector declares `CONFIG_SCHEMA` (`tap_plugin/qualys/schemas/qualys_run_configuration.schema.json`, form-safe) with `CONFIG_SCHEMA_VERSION = 1`; `OVERLAP_WITHIN_CONFIGURATION = False`, because two runs of one configuration read one subscription and the later writes nothing; `OVERLAP_ACROSS_CONFIGURATIONS = True`, because different configurations are different subscriptions, and two naming one subscription still serialize on its hold; and `SECRET_KINDS = {"qualys_api_credential": <the envelope schema>}`. Every setting is required:
 
 - `subscription`: an operator-chosen label naming the subscription, such as `acme-prod`. Qualys is a shared service, so many subscriptions answer on one API host, and the host alone cannot identify one. The label and the credential's canonical `api_host` together key the subscription node, encoded without ambiguity (`req-qualys-subscription-run`). Qualys never sees the label.
-- `scope`: the subscription's **standing scope**, a choice by `by`: `all` (everything the user can see), `asset_groups` with `asset_group_ids`, sent as Qualys's `ag_ids`, or `tags` with `tag_ids`, sent as `use_tags=1&tag_set_by=id&tag_include_selector=any&tag_set_include=<ids>` (a host matching any one of the tags). It is recorded on the subscription node and on every run, and a read made with it is a complete read of that scope (`req-qualys-detection-read`, `req-qualys-states`).
+- `scope`: the subscription's **standing scope**, a choice by `by`: `all` (everything the user can see), `asset_groups` with `asset_group_ids`, sent as Qualys's `ag_ids`, or `tags` with `tag_ids`, sent as `use_tags=1&tag_set_by=id&tag_include_selector=any&tag_set_include=<ids>` (a host matching any one of the tags). Every scope also declares `max_days_since_last_vm_scan`, and a tag scope declares `exclude_tag_ids` (`req-qualys-scope-filters`). It is recorded on the subscription node and on every run, and a read made with it is a complete read of that scope (`req-qualys-detection-read`, `req-qualys-states`).
 - `sources`: `detections`, `knowledgebase`, `tags` and `host_assets`, each `true` or `false` (`req-qualys-sources`). Every source off is refused, because there is nothing to read.
 - `integrations`: `aws`, `true` or `false` (`req-qualys-aws`).
 - `networks`: `{"mode": "declared", "default": ..., "vpcs": {...}}`, or `{"mode": "none"}`, which writes no address or port fact and records `NETWORKS_UNDECLARED` (`req-qualys-host-network`).
@@ -169,6 +170,34 @@ Which account the credential reached (`req-tap-cares-runconfig-credential-6`): n
 | req-qualys-run-configuration-4 | Refused Before Any Request | Proposed | A configuration with no `secret_ref`, an envelope not loaded, of another kind or failing its schema, and settings failing theirs each end the run as `NOT_CONFIGURED` before any request, naming no value; the self-test reports the same without reading anything remote. | |
 | req-qualys-run-configuration-5 | The Reported Account Is Confirmed | Proposed | For a `powered_by` configuration, with `X-Powered-By` present the run confirms `powered_by:<POD_ID>:<SUB_UUID>` before its first batch, and another subscription than the previous run's ends it misconfigured with nothing written; without the header, or with one of another shape (both UUIDs must be in canonical 8-4-4-4-12 hex form), it records `ACCOUNT_UNCONFIRMED` and reads on. | The header needs Qualys Support; a subscription without it is unconfirmed, and says so. |
 | req-qualys-run-configuration-6 | No Default Configuration | Proposed | The plugin ships no configuration seed; an example settings document validates against the schema. | |
+
+### Scope Filters
+
+RID: `req-qualys-scope-filters`
+
+Status: `In Development`
+
+Two filters narrow what the standing scope reads. Both are applied by Qualys, so a host left out is never downloaded (George, Q54, 2026-11-29; `unified-systems-com/qualys-tap#109`).
+
+#### Implementation
+
+- `scope.max_days_since_last_vm_scan`: a whole number of days, at least 1, or `null`, declared in every scope. It is sent as Qualys's own `max_days_since_last_vm_scan` on the Host List Detection GET. Qualys documents it as "Show only hosts scanned and processed in the past number of days", and as not combinable with `vm_scan_since` or `no_vm_scan_since`, neither of which the plugin sends. With a window read, a host is read only when it was processed after the window start and scanned within the age.
+- `scope.exclude_tag_ids`: a list of tag ids, possibly empty, declared with `by: tags` and refused with `all` or `asset_groups`. Qualys documents `tag_set_exclude` as "Optional when use_tags=1" and says "You must select an include tag before selecting an exclude tag", so no other scope can carry it. It is sent as `tag_exclude_selector=any&tag_set_exclude=<ids>`, so a host matching any one excluded tag is left out. Ids only, as `tag_ids` are, so renaming a tag cannot change what is read. An id that is also in `tag_ids` is refused, and so is a number written with a fraction (`30.0`), which JSON Schema's integer would admit and Qualys would receive as `30.0`.
+
+Both are part of the standing scope (`req-qualys-states`). A complete read withdraws a host it no longer returns, so a host that ages out, or gains an excluded tag, becomes `withdrawn` and keeps its detections as they were. Changing either filter is a scope change: the next read is complete and withdraws nothing. The subscription records a filter only when it filters. A `null` age and an empty exclusion list are left out of the recorded standing scope, so a subscription recorded before the filters existed matches the same read, and upgrading causes no scope change. The host inventory, the AWS minting and the shared hosts all follow the detection read, so they are filtered too.
+
+The read-only allowlist (`req-qualys-transport`) admits `max_days_since_last_vm_scan` (digits), `tag_exclude_selector` (pinned to `any`) and `tag_set_exclude` (an id list) on the detection read. Only the v2.0 text of the Host List Detection page could be read, so the observation command checks that `/api/6.0/` accepts both: `--max-days-since-last-vm-scan` and `--exclude-tag-ids` (which needs `--tag-ids`) put them on its reads, and for each one it reads the same page again without it. An HTTP 200 alone is what an endpoint that ignored the parameter would also return, so the ledger's `scope-filters-accepted` settles a filter only when it leaves out at least one host over the host-id range both pages cover. HTTP 400, or a host the filter adds, contradicts it, and a filter that leaves no host out is not reached.
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| req-qualys-scope-filters-1 | Both Declared | Proposed | Settings whose scope leaves out `max_days_since_last_vm_scan`, or a tag scope that leaves out `exclude_tag_ids`, are refused; an age below 1 is refused. | Q85c. |
+| req-qualys-scope-filters-2 | Exclusion Needs Tags | Proposed | `exclude_tag_ids` with scope `all` or `asset_groups` is refused, naming the reason, and so is an id in both lists; the URL builder refuses an excluded set without an included one. | Qualys's own rule. |
+| req-qualys-scope-filters-3 | Sent As Qualys's Parameters | Proposed | The detection read carries `max_days_since_last_vm_scan=<n>` and `tag_exclude_selector=any&tag_set_exclude=<ids>` when declared, and neither when `null` or empty; the transport admits exactly those shapes. | |
+| req-qualys-scope-filters-4 | Recorded Only When Filtering | Proposed | The standing scope names a filter only when it filters, so a subscription recorded without them plans a window read, not a scope change; changing the age or the excluded set is a scope change. | |
+| req-qualys-scope-filters-5 | Aged-Out Host Withdrawn | Proposed | A complete read under the filters withdraws a host it no longer returns and changes none of its detections. | `req-qualys-states-5`. |
+| req-qualys-scope-filters-6 | Effect Observed | Proposed | The ledger's `scope-filters-accepted` is settled for a filter only when the read with it leaves out a host the read without it returned; HTTP 400 or an added host contradicts it; an HTTP 200 that leaves no host out, or no filter sent, is not reached. | An HTTP 200 alone cannot tell an applied filter from an ignored one (PR #110 review). |
 
 ### The Account From A Gateway Token
 ----
@@ -357,7 +386,7 @@ A tool for whoever tests against a real subscription. It reads a subscription th
 1. the probe;
 2. one full detection page with every parameter of `req-qualys-detection-read`;
 3. the knowledge-base records for that page's QIDs, at most ten requests, no paging followed;
-4. two comparison reads two ledger entries need: the probe's host again, pinned by its id, without `host_metadata` (`cloud-resource-id-without-metadata`; a different host returned is not compared), and, only when the page holds an ignored or disabled detection, the same page from its first host id without `include_ignored` and `include_disabled` (`ignored-disabled-default`);
+4. the comparison reads three ledger entries need: the probe's host again, pinned by its id, without `host_metadata` (`cloud-resource-id-without-metadata`; a different host returned is not compared), and, only when the page holds an ignored or disabled detection, the same page from its first host id without `include_ignored` and `include_disabled` (`ignored-disabled-default`); and, for each scope filter given (`--max-days-since-last-vm-scan`, `--exclude-tag-ids`), the same page without that one filter (`scope-filters-accepted`);
 5. the two DTDs, first by a client with no credential (`dtd-unauthenticated`), then with the credential only if that was refused (HTTP 401 or 403); any other failure leaves the DTD unread;
 6. the gateway login, once (`gateway-token-identity`, `req-qualys-account-token`). It is the one exchange the command does not save, because its answer is a live token: only its outcome and the token's claim names are kept.
 
@@ -381,6 +410,7 @@ The open-assumptions ledger is `tap_plugin/qualys/observe_assumptions.json`, wit
 | `package-table-variants` | Which package-table header variants appear in result text |
 | `cloud-provider-tags-shape` | The shape of `CLOUD_PROVIDER_TAGS`, which the DTD names but does not declare |
 | `gateway-token-identity` | Whether a Reader user's gateway token carries `customerUuid` (`req-qualys-account-token`) |
+| `scope-filters-accepted` | Whether `/api/6.0/` accepts and applies `max_days_since_last_vm_scan` and `tag_set_exclude` (`req-qualys-scope-filters`) |
 
 Each entry states the question, the assumption the plugin works under today, and which response settles it. The report gives every entry one outcome: settled (a recording agrees with the assumption), contradicted (one disagrees) or not reached (nothing recorded could decide it). A contradicted entry is a spec change to make, citing the recording. A check that itself fails is reported as not reached, never hiding the others.
 

@@ -142,7 +142,7 @@ class TestNeverEchoed:
 def _settings(**overrides: Any) -> dict[str, Any]:
     settings: dict[str, Any] = {
         "subscription": "acme-prod",
-        "scope": {"by": "all"},
+        "scope": {"by": "all", "max_days_since_last_vm_scan": None},
         "sources": {"detections": True, "knowledgebase": True, "tags": True, "host_assets": False},
         "integrations": {"aws": False},
         "networks": {"mode": "none"},
@@ -162,7 +162,7 @@ class TestSettings:
     def test_two_host_spellings_give_one_key(self) -> None:
         assert cred.subscription_from_settings(_settings(), HOST).key == cred.subscription_from_settings(_settings(), "https://qualysapi.qg2.apps.qualys.com").key
 
-    @pytest.mark.parametrize(("scope", "standing"), [({"by": "tags", "tag_ids": [9, 3]}, {"tag_ids": [3, 9]}), ({"by": "asset_groups", "asset_group_ids": [4]}, {"asset_group_ids": [4]})])
+    @pytest.mark.parametrize(("scope", "standing"), [({"by": "tags", "tag_ids": [9, 3], "exclude_tag_ids": [], "max_days_since_last_vm_scan": None}, {"tag_ids": [3, 9]}), ({"by": "asset_groups", "asset_group_ids": [4], "max_days_since_last_vm_scan": None}, {"asset_group_ids": [4]})])
     def test_scope(self, scope: dict[str, Any], standing: dict[str, list[int]]) -> None:
         sub = cred.subscription_from_settings(_settings(scope=scope), HOST)
         assert sub.standing_scope == standing
@@ -179,8 +179,8 @@ class TestSettings:
         [
             # Every setting is required: nothing is inferred from absence (explicit over silent defaults).
             _settings(subscription=None), _settings(scope=None), _settings(sources=None), _settings(integrations=None), _settings(networks=None),
-            _settings(sources={"detections": True}), _settings(integrations={}), _settings(scope={}), _settings(scope={"by": "tags"}),
-            _settings(scope={"by": "tags", "tag_ids": []}), _settings(networks={"mode": "declared"}), _settings(subscription="has space"),
+            _settings(sources={"detections": True}), _settings(integrations={}), _settings(scope={}), _settings(scope={"by": "tags", "exclude_tag_ids": [], "max_days_since_last_vm_scan": None}),
+            _settings(scope={"by": "tags", "tag_ids": [], "exclude_tag_ids": [], "max_days_since_last_vm_scan": None}), _settings(networks={"mode": "declared"}), _settings(subscription="has space"),
             _settings(extra="x"), _settings(account=None), _settings(account={}), _settings(account={"source": "header"}),
         ],
     )

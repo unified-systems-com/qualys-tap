@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from xml.etree.ElementTree import Element
 
 import defusedxml.ElementTree as SafeET
@@ -256,6 +256,8 @@ class Observation:
     dtd_served: dict[str, bool] = field(default_factory=dict)
     #: The gateway token's claims (names and customerUuid only); None when the login was not made or failed.
     token: TokenClaims | None = None
+    #: Per scope filter sent (by its Qualys parameter), the detection page read with that one filter left out.
+    without_filter: dict[str, DetectionPage | None] = field(default_factory=dict)
 
 
 Get = Callable[[str, str], Response]
@@ -302,15 +304,17 @@ def _flagged(page: DetectionPage) -> set[tuple[str, str]]:
     }
 
 
-def plan(credential: Credential, standing_scope: dict[str, list[int]] | None = None) -> list[str]:
+def plan(credential: Credential, standing_scope: dict[str, Any] | None = None) -> list[str]:
     """The reads in order, as operation paths and parameter names; printed by ``--dry-run``, never a host."""
     scope = ", ".join(sorted(standing_scope or {})) or "none"
+    filters = ", ".join(name for key, name in _SCOPE_FILTERS.items() if key in (standing_scope or {}))
     return [
         f"probe: GET {DETECTION_PATH} with every detection-read parameter, truncation_limit=1, standing scope: {scope}",
         f"detections: GET {DETECTION_PATH}, one page of up to {live.TRUNCATION_LIMIT} hosts, same parameters",
         f"knowledge base: GET {KNOWLEDGEBASE_PATH} for that page's QIDs, {live.KB_CHUNK} per request, at most {MAX_KB_REQUESTS} requests",
         f"no-metadata: GET {DETECTION_PATH}, one host, without host_metadata",
         f"without-flags: GET {DETECTION_PATH}, the same page without include_ignored and include_disabled (only when the page holds one)",
+        *([f"without-filter: GET {DETECTION_PATH}, the same page without each scope filter given, one read per filter: {filters}"] if filters else []),
         f"DTDs: GET {DETECTION_DTD_PATH} and {KNOWLEDGEBASE_DTD_PATH}, with no credential, then with one if refused",
         f"gateway login: POST {GATEWAY_AUTH_PATH} on the envelope's gateway host, once; the token's claim names are kept, the token is not",
     ]
@@ -321,7 +325,7 @@ def run_reads(
     client: ReadOnlyClient,
     anonymous: ReadOnlyClient,
     recorder: Recorder,
-    standing_scope: dict[str, list[int]] | None = None,
+    standing_scope: dict[str, Any] | None = None,
     gateway_login: Callable[[], TokenClaims] | None = None,
 ) -> Observation:
     """Every read, in the documented order. A failed read is a step outcome, never an exception.
@@ -352,6 +356,13 @@ def run_reads(
                 continue
             obs.kb_pages.append(kb)
             obs.steps.append(Step(step, "HTTP 200", f"{len(kb.vulns)} of {len(chunk)} QID(s) returned"))
+
+    # Each scope filter sent, left out of the same page read again, so the ledger can see what it removed.
+    if obs.page is not None:
+        for key, name in _SCOPE_FILTERS.items():
+            if key in scope:
+                url = live.detection_url(root, {k: v for k, v in scope.items() if k != key}, None)
+                obs.without_filter[name] = _read_detection(obs, get, url, f"without-{name}")
 
     # The same host as the probe, pinned by its id, so the comparison is never between two hosts.
     probe_host = str(obs.probe.hosts[0]["host_id"]) if obs.probe is not None and obs.probe.hosts else ""
@@ -511,6 +522,53 @@ def check_concurrency_header_spelling(obs: Observation, recorder: Recorder) -> t
     return CONTRADICTED, f"neither spelling on {len(api)} response(s)"
 
 
+#: The scope filters whose effect on this API version only the v2.0 text documents (req-qualys-scope-filters):
+#: the standing-scope key -> the Qualys parameter it is sent as.
+_SCOPE_FILTERS = {"max_days_since_last_vm_scan": "max_days_since_last_vm_scan", "exclude_tag_ids": "tag_set_exclude"}
+
+
+def _host_ids(page: DetectionPage) -> set[int]:
+    return {int(h["host_id"]) for h in page.hosts if str(h.get("host_id") or "").isdigit()}
+
+
+def _filter_outcome(obs: Observation, name: str, statuses: list[int]) -> tuple[str, str]:
+    # A 400 is Qualys refusing the request's parameters; any other failure says nothing about them.
+    if 400 in statuses:
+        return CONTRADICTED, f"{name}: HTTP 400"
+    filtered, unfiltered = obs.page, obs.without_filter.get(name)
+    if filtered is None or unfiltered is None:
+        return NOT_REACHED, f"{name}: the read with it or the read without it did not complete"
+    # An HTTP 200 alone would also be what an endpoint ignoring the parameter returns, so the filter is shown to
+    # apply only by a host it leaves out: compared over the host-id range both pages cover.
+    with_ids, without_ids = _host_ids(filtered), _host_ids(unfiltered)
+    if not without_ids:
+        return NOT_REACHED, f"{name}: the read without it returned no host"
+    bound = min(max(with_ids, default=max(without_ids)), max(without_ids))
+    left_out = {i for i in without_ids - with_ids if i <= bound}
+    added = {i for i in with_ids - without_ids if i <= bound}
+    if added:
+        return CONTRADICTED, f"{name}: {len(added)} host(s) returned with it and not without it"
+    if left_out:
+        return SETTLED, f"{name}: {len(left_out)} host(s) left out"
+    return NOT_REACHED, f"{name}: accepted, but it left no host out, so it is not shown to apply"
+
+
+def check_scope_filters_accepted(obs: Observation, recorder: Recorder) -> tuple[str, str]:
+    sent: dict[str, list[int]] = {}
+    for _, ex in recorder.exchanges:
+        if urlsplit(ex.url).path == DETECTION_PATH:
+            asked = parse_qs(urlsplit(ex.url).query)
+            for name in _SCOPE_FILTERS.values():
+                if name in asked:
+                    sent.setdefault(name, []).append(ex.status)
+    if not sent:
+        return NOT_REACHED, "no detection read carried a scope filter (give --max-days-since-last-vm-scan or --exclude-tag-ids)"
+    outcomes = [_filter_outcome(obs, name, statuses) for name, statuses in sorted(sent.items())]
+    detail = "; ".join(d for _, d in outcomes) + "".join(f"; {n}: not sent" for n in sorted(_SCOPE_FILTERS.values()) if n not in sent)
+    states = {o for o, _ in outcomes}
+    return (CONTRADICTED if CONTRADICTED in states else SETTLED if states == {SETTLED} else NOT_REACHED), detail
+
+
 def check_dtd_unauthenticated(obs: Observation, recorder: Recorder) -> tuple[str, str]:
     if not obs.dtd_anonymous:
         return NOT_REACHED, "no DTD was asked for"
@@ -622,6 +680,7 @@ CHECKS: dict[str, Check] = {
     "package-table-variants": check_package_table_variants,
     "cloud-provider-tags-shape": check_cloud_provider_tags_shape,
     "gateway-token-identity": check_gateway_token_identity,
+    "scope-filters-accepted": check_scope_filters_accepted,
 }
 
 
@@ -667,6 +726,13 @@ def _ids(text: str) -> list[int]:
     return ids
 
 
+def _days(text: str) -> int:
+    """A whole number of days, at least one, for argparse."""
+    if not text.isdigit() or int(text) < 1:
+        raise argparse.ArgumentTypeError("days must be a whole number, at least 1")
+    return int(text)
+
+
 def main(argv: list[str] | None = None, *, out: TextIO = sys.stdout, adapter: HTTPAdapter | None = None, now: datetime | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m tap_plugin.qualys.observe", description="Record what one Qualys subscription returns (read-only).")
     which = parser.add_mutually_exclusive_group(required=True)
@@ -681,10 +747,20 @@ def main(argv: list[str] | None = None, *, out: TextIO = sys.stdout, adapter: HT
     narrow.add_argument("--asset-group-ids", type=_ids, default=None, help="comma-separated asset group ids to scope the reads to")
     narrow.add_argument("--tag-ids", type=_ids, default=None, help="comma-separated tag ids to scope the reads to")
     narrow.add_argument("--unscoped", action="store_true", help="read everything the Reader user sees, with no asset-group or tag filter")
+    parser.add_argument("--exclude-tag-ids", type=_ids, default=None, help="comma-separated tag ids whose hosts are left out; needs --tag-ids")
+    parser.add_argument("--max-days-since-last-vm-scan", type=_days, default=None, help="read only hosts scanned and processed in the past this many days")
     args = parser.parse_args(argv)
     if args.key and not (args.asset_group_ids or args.tag_ids or args.unscoped):
         parser.error("--key needs its scope declared: --asset-group-ids, --tag-ids or --unscoped")
-    standing_scope = {"asset_group_ids": args.asset_group_ids} if args.asset_group_ids else {"tag_ids": args.tag_ids} if args.tag_ids else {}
+    if args.exclude_tag_ids and not args.tag_ids:
+        parser.error("--exclude-tag-ids needs --tag-ids: Qualys excludes a tag only alongside an include tag")
+    if args.exclude_tag_ids and set(args.exclude_tag_ids) & set(args.tag_ids):
+        parser.error("--exclude-tag-ids names a tag that --tag-ids also includes")
+    standing_scope: dict[str, Any] = {"asset_group_ids": args.asset_group_ids} if args.asset_group_ids else {"tag_ids": args.tag_ids} if args.tag_ids else {}
+    if args.exclude_tag_ids:
+        standing_scope["exclude_tag_ids"] = args.exclude_tag_ids
+    if args.max_days_since_last_vm_scan is not None:
+        standing_scope["max_days_since_last_vm_scan"] = args.max_days_since_last_vm_scan
 
     usable, refused = discover(secrets_root.for_host_tool(args.secrets_root))
     if args.list:

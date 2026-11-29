@@ -101,7 +101,7 @@ class Plan:
     window_start: datetime | None
 
 
-def plan(held: dict[str, Any] | None, standing_scope: dict[str, list[int]], now: datetime) -> Plan:
+def plan(held: dict[str, Any] | None, standing_scope: dict[str, Any], now: datetime) -> Plan:
     """Complete or window, from what the grid holds of the subscription (req-qualys-detection-read)."""
     if not held or not held.get("watermark"):
         return Plan(COMPLETE, None)
@@ -117,18 +117,29 @@ def _as_time(value: Any) -> datetime:
     return value if isinstance(value, datetime) else datetime.fromisoformat(str(value).replace("Z", "+00:00"))
 
 
-def scope_params(scope: dict[str, list[int]]) -> dict[str, str]:
-    """The standing scope as Qualys's parameters: asset groups as ``ag_ids``, tags as an any-of tag set."""
+def scope_params(scope: dict[str, Any]) -> dict[str, str]:
+    """The standing scope as Qualys's parameters (req-qualys-scope-filters).
+
+    Asset groups as ``ag_ids``; tags as an any-of tag set, less an any-of excluded set; the scan age as Qualys's
+    own ``max_days_since_last_vm_scan``. An excluded set without an included one is refused, as Qualys refuses it.
+    """
+    params: dict[str, str] = {}
     if scope.get("asset_group_ids"):
-        return {"ag_ids": ",".join(str(i) for i in scope["asset_group_ids"])}
-    if scope.get("tag_ids"):
-        return {"use_tags": "1", "tag_set_by": "id", "tag_include_selector": "any", "tag_set_include": ",".join(str(i) for i in scope["tag_ids"])}
-    return {}
+        params = {"ag_ids": ",".join(str(i) for i in scope["asset_group_ids"])}
+    elif scope.get("tag_ids"):
+        params = {"use_tags": "1", "tag_set_by": "id", "tag_include_selector": "any", "tag_set_include": ",".join(str(i) for i in scope["tag_ids"])}
+    if scope.get("exclude_tag_ids"):
+        if not scope.get("tag_ids"):
+            raise ValueError("excluded tags need included tags: Qualys excludes a tag only alongside an include tag")
+        params |= {"tag_exclude_selector": "any", "tag_set_exclude": ",".join(str(i) for i in scope["exclude_tag_ids"])}
+    if scope.get("max_days_since_last_vm_scan") is not None:
+        params["max_days_since_last_vm_scan"] = str(scope["max_days_since_last_vm_scan"])
+    return params
 
 
 def detection_url(
     root: str,
-    scope: dict[str, list[int]],
+    scope: dict[str, Any],
     window_start: datetime | None,
     limit: int = TRUNCATION_LIMIT,
     id_min: str | None = None,
@@ -331,7 +342,7 @@ def read_host_assets(client: ReadOnlyClient, host_ids: list[str], *, bounded: Bo
 
 def read(
     client: ReadOnlyClient,
-    scope: dict[str, list[int]],
+    scope: dict[str, Any],
     the_plan: Plan,
     *,
     bounded: Bounded,

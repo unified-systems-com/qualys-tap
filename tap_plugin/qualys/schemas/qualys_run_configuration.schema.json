@@ -22,7 +22,7 @@
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
     },
     "scope": {
-      "description": "The subscription's standing scope, sent server-side. A read made with it is a complete read of that scope. Declared every time: everything the user can see is the explicit choice all, never an absent scope.",
+      "description": "The subscription's standing scope, sent server-side. A read made with it is a complete read of that scope. Declared every time: everything the user can see is the explicit choice all, never an absent scope. Every scope also declares max_days_since_last_vm_scan, and a tag scope declares exclude_tag_ids; both are part of the standing scope, so a host they leave out is withdrawn by a complete read and changing either is a scope change.",
       "type": "object",
       "oneOf": [
         {
@@ -30,12 +30,21 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "by"
+            "by",
+            "max_days_since_last_vm_scan"
           ],
           "properties": {
             "by": {
               "description": "No server-side filter.",
               "const": "all"
+            },
+            "max_days_since_last_vm_scan": {
+              "description": "Qualys's max_days_since_last_vm_scan: only hosts scanned and processed in the past this many days are read. null reads hosts of any scan age. Declared every time, so no age filter is inferred from absence.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
             }
           }
         },
@@ -45,7 +54,8 @@
           "additionalProperties": false,
           "required": [
             "by",
-            "asset_group_ids"
+            "asset_group_ids",
+            "max_days_since_last_vm_scan"
           ],
           "properties": {
             "by": {
@@ -62,6 +72,14 @@
                 "type": "integer",
                 "minimum": 1
               }
+            },
+            "max_days_since_last_vm_scan": {
+              "description": "Qualys's max_days_since_last_vm_scan: only hosts scanned and processed in the past this many days are read. null reads hosts of any scan age. Declared every time, so no age filter is inferred from absence.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
             }
           }
         },
@@ -71,7 +89,9 @@
           "additionalProperties": false,
           "required": [
             "by",
-            "tag_ids"
+            "tag_ids",
+            "max_days_since_last_vm_scan",
+            "exclude_tag_ids"
           ],
           "properties": {
             "by": {
@@ -82,6 +102,24 @@
               "description": "Qualys tag ids, sent as use_tags=1&tag_set_by=id&tag_include_selector=any&tag_set_include=<ids>: a host matching any one tag.",
               "type": "array",
               "minItems": 1,
+              "maxItems": 1000,
+              "uniqueItems": true,
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "max_days_since_last_vm_scan": {
+              "description": "Qualys's max_days_since_last_vm_scan: only hosts scanned and processed in the past this many days are read. null reads hosts of any scan age. Declared every time, so no age filter is inferred from absence.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            },
+            "exclude_tag_ids": {
+              "description": "Qualys tag ids whose hosts are left out, sent as tag_exclude_selector=any&tag_set_exclude=<ids>: a host matching any one is excluded. [] excludes nothing. Qualys accepts an exclude tag only alongside an include tag, so only a tag scope declares it, and no id may also be in tag_ids.",
+              "type": "array",
               "maxItems": 1000,
               "uniqueItems": true,
               "items": {

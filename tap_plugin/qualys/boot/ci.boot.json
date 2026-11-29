@@ -9,8 +9,8 @@
         "source": {
           "type": "git",
           "url": "https://github.com/unified-systems-com/computing-core-tap",
-          "rev": "v0.11.3",
-          "commit": "df8456bba14584981826eb5ba61bce13aa46c3e9"
+          "rev": "v0.12.0",
+          "commit": "75f606c236c73f97147e1789120bee8c31f652c2"
         }
       },
       {
@@ -19,8 +19,8 @@
         "source": {
           "type": "git",
           "url": "https://github.com/unified-systems-com/compliance-core-tap",
-          "rev": "v0.8.16",
-          "commit": "b1384a29873ab244c2dc02519398bef2cde02341"
+          "rev": "v0.9.0",
+          "commit": "aed0e369300c99d3cacb22f7bd498ee5e9e15de6"
         }
       },
       {
@@ -29,8 +29,8 @@
         "source": {
           "type": "git",
           "url": "https://github.com/unified-systems-com/aws-core-tap",
-          "rev": "v0.9.3",
-          "commit": "4766d7573c4e69972c37ac733dec6a333160bf15"
+          "rev": "v0.10.0",
+          "commit": "8f95a0e21d2fc0ae95e0f6a09934064fee96d6a5"
         }
       },
       {

@@ -40,6 +40,32 @@ scripts/spawn-session.sh <label> --from 'git+https://github.com/unified-systems-
 
 The in-package `ci` record (`tap_plugin/qualys/boot/ci.boot.json`) installs exactly the plugins this one depends on: `computing_core`, `compliance_core` and `aws_core`. Run the tests in that stack with `pytest --pyargs tap_plugin.qualys`.
 
+## Upgrading to v0.14.0
+
+v0.14.0 is a breaking release for TAP 0.6.
+
+- **What it needs.**
+  - TAP 0.6.1 or later.
+  - `computing-core-tap` 0.12.0 or later and `compliance-core-tap` 0.9.0 or later.
+  - If `aws_core` is installed, it must be v0.10.0 or later.
+- **Reload, don't upgrade.** The migrations are reset to one `0001_baseline`, the same as TAP 0.6.0 and its dependencies. A database built on 0.13.x is not upgraded. Start a new database and collect again.
+- **The secret envelope holds only the login.** It holds `api_host`, `gateway_host`, `username`, `password` and an optional `ca_bundle`.
+  - `gateway_host` is new and required. Take it from Qualys's [platform list](https://www.qualys.com/platform-identification/), for example `https://gateway.qg2.apps.qualys.com` beside `https://qualysapi.qg2.apps.qualys.com`.
+  - The subscription label and the scope have moved to the run configuration.
+  - See [`qualys-example.secret.example.json`](tap_plugin/qualys/schemas/examples/qualys-example.secret.example.json).
+- **A run reads one run configuration.** Every setting is required. See [`qualys-example.settings.json`](tap_plugin/qualys/schemas/examples/qualys-example.settings.json). These settings are specific to each tenant:
+  - `subscription` is the label that keys the subscription node. Never change it between runs.
+  - `scope` holds the Qualys asset-group or tag ids that hold the in-scope hosts.
+  - `networks.default` is the network name the subscription's private addresses are on.
+  - `integrations.aws` should be on only if this TAP also holds that account's AWS data.
+- **`account.source` says how a run confirms which Qualys account it reached.**
+  - `gateway_token` logs in once at `gateway_host` (`POST /auth`) and confirms the customer the token names. The login needs SSO off for the Reader user. It is never retried, and the token is never stored or logged.
+  - `powered_by` confirms the subscription in the `X-Powered-By` header, which Qualys Support must switch on for the subscription.
+  - `none` records that the account was not checked.
+  - The account is recorded with its source, so a run whose source names a different account than the configuration's last confirmed run fails as misconfigured. That includes switching between `gateway_token` and `powered_by`. Switching to `none`, or a run whose source yields no account, checks nothing: it records `ACCOUNT_NOT_CHECKED` or `ACCOUNT_UNCONFIRMED` and collects. Turning the check off is a declared edit, never a silent one.
+  - If the source yields no account, the run warns `ACCOUNT_UNCONFIRMED` and still collects.
+- **VDR needs its own step.** The `max` evaluations the VDR pages and the RegScale emitter read come from `fedramp_20x_vdr`'s `vdr_max` collector. Nothing starts it after a Qualys run, so schedule or fire it after each Qualys collection.
+
 ## Status
 
 v0 is built without access to a Qualys subscription. Every field mapping comes from Qualys's documentation and is *documented*, not *observed*, until a recorded response or an export archive confirms it.

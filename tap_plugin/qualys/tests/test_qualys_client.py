@@ -572,3 +572,146 @@ class TestReviewRound4:
         with pytest.raises(live.ProbeFailed):
             live.read(Stub(), {}, live.Plan(live.COMPLETE, None), bounded=lambda call, what: call(), clock=lambda: next(ticks))
         assert seen == [live.RUN_CEILING_SECONDS - 3600.0]
+
+
+GATEWAY = "https://gateway.qg2.apps.qualys.com"
+USER = "acme" + "_ro"
+SECRET = "".join(["gw", "-", "test", "-", "pw"])
+CUSTOMER = "4d1f0c5e-7a2b-4c3d-9e8f-0a1b2c3d4e5f"
+
+
+def _jwt(claims: object) -> bytes:
+    import base64
+    import json
+
+    def part(value: object) -> str:
+        return base64.urlsafe_b64encode(json.dumps(value).encode()).rstrip(b"=").decode()
+
+    return f"{part({'alg': 'RS256'})}.{part(claims)}.c2ln".encode()
+
+
+def _login(*answers, **kw):
+    adapter = FakeAdapter(*answers)
+    return client_module.gateway_token_claims(GATEWAY, USER, SECRET, adapter=adapter, **kw), adapter
+
+
+@pytest.mark.spec("req-qualys-account-token-1")
+class TestGatewayLogin:
+    """req-qualys-account-token: the one login sent to the gateway host, and what is kept of its answer."""
+
+    def test_the_login_is_one_form_post_and_only_the_claims_come_back(self) -> None:
+        claims, adapter = _login((200, _jwt({"customerUuid": CUSTOMER.upper(), "customerIntId": 7}), {}))
+        assert claims == client_module.TokenClaims(names=("customerIntId", "customerUuid"), customer_uuid=CUSTOMER)
+        (sent,) = adapter.seen
+        assert sent.method == "POST" and sent.url == f"{GATEWAY}/auth" and sent.headers["Content-Type"] == "application/x-www-form-urlencoded"
+        assert "Authorization" not in sent.headers and "Cookie" not in sent.headers
+        assert sent.body == client_module.gateway_auth_body(USER, SECRET)
+        assert not hasattr(claims, "token")
+
+    def test_a_login_needing_escapes_is_sent_form_encoded(self) -> None:
+        body = client_module.gateway_auth_body("a&b", "p=q&token=false")
+        client_module.check_gateway_auth(f"{GATEWAY}/auth", body, GATEWAY)
+        assert body.endswith(b"&token=true") and b"token=false" not in body
+
+    @pytest.mark.parametrize(
+        ("url", "body"),
+        [
+            (f"{GATEWAY}/auth/oidc", None),
+            (f"{GATEWAY}/auth?x=1", None),
+            (f"{HOST}/auth", None),
+            ("http://gateway.qg2.apps.qualys.com/auth", None),
+            (f"{GATEWAY}/auth", b"username=a&password=b"),
+            (f"{GATEWAY}/auth", b"username=a&password=b&token=false"),
+            (f"{GATEWAY}/auth", b"username=a&password=b&token=true&permissions=true"),
+            (f"{GATEWAY}/auth", b"password=b&username=a&token=true"),
+            (f"{GATEWAY}/auth", b"username=&password=b&token=true"),
+            (f"{GATEWAY}/auth", b"<ServiceRequest/>"),
+            (f"{GATEWAY}/auth", "username=a&password=b&token=true"),
+        ],
+    )
+    def test_anything_else_is_refused(self, url: str, body: object) -> None:
+        with pytest.raises(TransportRefused):
+            client_module.check_gateway_auth(url, client_module.gateway_auth_body(USER, SECRET) if body is None else body, GATEWAY)
+
+    def test_the_session_refuses_any_other_request_unsent(self) -> None:
+        adapter = FakeAdapter()
+        session = client_module._GatewaySession(GATEWAY, True)
+        session.mount("https://", adapter)
+        good = client_module.gateway_auth_body(USER, SECRET)
+        attempts = [
+            requests.Request("GET", f"{GATEWAY}/auth"),
+            requests.Request("POST", f"{GATEWAY}/auth", data=good, headers={"Content-Type": "text/xml"}),
+            requests.Request("POST", f"{GATEWAY}/auth", data=good, headers={"Content-Type": "application/x-www-form-urlencoded", "Authorization": "Basic x"}),
+            requests.Request("POST", f"{GATEWAY}/auth", data=good, headers={"Content-Type": "application/x-www-form-urlencoded", "Cookie": "a=b"}),
+        ]
+        for request in attempts:
+            with pytest.raises(TransportRefused):
+                session.send(session.prepare_request(request), verify=True, allow_redirects=False)
+        prepared = session.prepare_request(requests.Request("POST", f"{GATEWAY}/auth", data=good, headers={"Content-Type": "application/x-www-form-urlencoded"}))
+        for kwargs in ({"verify": False, "allow_redirects": False}, {"verify": True}, {"verify": True, "allow_redirects": False, "proxies": {"https": "http://p"}}):
+            with pytest.raises(TransportRefused):
+                session.send(prepared, **kwargs)
+        assert adapter.seen == []
+        # The API session refuses the login too: it never reaches the gateway, and /auth is not an API read.
+        with pytest.raises(TransportRefused):
+            client_module.check_post(f"{GATEWAY}/auth", good, HOST)
+
+    @pytest.mark.spec("req-qualys-account-token-4")
+    @pytest.mark.parametrize(
+        ("answer", "reason"),
+        [
+            ((401, b'{"error": "' + SECRET.encode() + b'"}', {}), "HTTP 401"),
+            ((302, b"", {"Location": "https://elsewhere.example/"}), "HTTP 302"),
+            ((503, b"", {}), "HTTP 503"),
+            ((200, b"<html>" + SECRET.encode() + b"</html>", {}), "not a bare JWT"),
+            ((200, b"a." + SECRET.encode() + b".c", {}), "not JSON"),
+            ((200, _jwt([CUSTOMER]), {}), "not a JSON object"),
+        ],
+    )
+    def test_an_answer_that_is_not_a_token_fails_naming_no_value(self, answer, reason: str) -> None:
+        with pytest.raises(ReadFailed) as caught:
+            _login(answer)
+        assert reason in str(caught.value) and SECRET not in str(caught.value) and USER not in str(caught.value)
+        assert caught.value.__cause__ is None
+
+    def test_a_failure_is_never_retried(self) -> None:
+        with pytest.raises(ReadFailed):
+            _login((503, b"", {}), (200, _jwt({"customerUuid": CUSTOMER}), {}))
+
+    def test_a_claim_of_another_shape_is_no_customer(self) -> None:
+        claims, _ = _login((200, _jwt({"customerUuid": 12345, "sub": "x"}), {}))
+        assert claims.customer_uuid is None and claims.names == ("customerUuid", "sub")
+
+    @pytest.mark.parametrize("value", ["--------", "aaaaaaaa", CUSTOMER.replace("-", ""), f"{CUSTOMER}-0", f"{{{CUSTOMER}}}"])
+    def test_a_customer_not_in_canonical_uuid_form_is_no_customer(self, value: str) -> None:
+        claims, _ = _login((200, _jwt({"customerUuid": value}), {}))
+        assert claims.customer_uuid is None
+
+    def test_a_claim_name_that_is_not_an_identifier_is_counted_never_shown(self) -> None:
+        forged = "secret\nforged"
+        claims, _ = _login((200, _jwt({"customerUuid": CUSTOMER, forged: 1, "": 2, "exp": 3}), {}))
+        assert claims.names == ("customerUuid", "exp") and claims.withheld == 2 and claims.customer_uuid == CUSTOMER
+        assert forged not in repr(claims)
+
+    def test_no_login_without_both_halves(self) -> None:
+        with pytest.raises(TransportRefused):
+            client_module.gateway_token_claims(GATEWAY, USER, "", adapter=FakeAdapter())
+
+    def test_the_gateway_host_is_canonical_and_bare(self) -> None:
+        with pytest.raises(ValueError):
+            client_module.gateway_token_claims(f"{GATEWAY}/auth", USER, SECRET, adapter=FakeAdapter())
+
+
+@pytest.mark.spec("req-qualys-run-configuration-5")
+@pytest.mark.parametrize(
+    ("header", "identity"),
+    [
+        (f"Qualys:USPOD1:{CUSTOMER.upper()}:{CUSTOMER}", f"USPOD1:{CUSTOMER}"),
+        ("Qualys:USPOD1:--------:--------", None),
+        ("Qualys:USPOD1:aaaaaaaa:aaaaaaaa", None),
+        (f"Qualys:USPOD1:{CUSTOMER.replace('-', '')}:{CUSTOMER}", None),
+        (f"Qualys:USPOD1:{CUSTOMER}", None),
+    ],
+)
+def test_the_header_names_an_account_only_by_canonical_uuids(header: str, identity: str | None) -> None:
+    assert client_module.account_identity(header) == identity

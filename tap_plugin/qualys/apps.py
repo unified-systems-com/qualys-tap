@@ -22,5 +22,5 @@ class QualysConfig(TapPluginConfig):
             cls=QualysCollector,
             scope="qualys",
             name="Qualys",
-            description="Reads host detections and their knowledge-base records from every configured Qualys subscription, through a transport that sends only allowlisted GET requests.",
+            description="Reads host detections, their knowledge-base records, tags and host assets from the Qualys subscription a run configuration names, through a transport that sends only allowlisted reads.",
         )

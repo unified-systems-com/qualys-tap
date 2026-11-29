@@ -5,7 +5,6 @@ The tag-search fixtures are synthetic, built from Qualys's documented response s
 exists yet. The client is the real ReadOnlyClient with its guarded session; only the adapter under it is fake.
 """
 
-import json
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -24,8 +23,8 @@ from tap_plugin.qualys.client import (
     TransportRefused,
     tag_search_body,
 )
-from tap_plugin.qualys.collectors import qualys_collector
-from tap_plugin.qualys.credential import CredentialError, credential_from_envelope
+from tap_plugin.qualys.tests import runconfig
+from tap_plugin.qualys.credential import SettingsError, subscription_from_settings
 from tap_plugin.qualys.models import QualysHost, QualysQid, QualysScanRun, QualysSubscription, QualysTag
 from tap_plugin.qualys.parse import PageRefused, parse_tag_page
 from tap_plugin.qualys.read_kind import NARROWER
@@ -67,9 +66,7 @@ def secrets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         data: dict[str, Any] = {"api_host": HOST, "subscription": "acme-prod", "username": "acme_ro", "password": PASSWORD}
         if sources is not None:
             data["sources"] = sources
-        (tmp_path / "acme.secret.json").write_text(json.dumps({"scope": "qualys", "key": "acme", "kind": "qualys_api_credential", "description": "test", "data": data}))
-
-    monkeypatch.setattr(qualys_collector.secrets_root, "resolve", lambda: tmp_path)
+        runconfig.install(monkeypatch, data)
     write()
     return write
 
@@ -278,18 +275,18 @@ class TestTagsOnTheGrid:
 @pytest.mark.django_db
 @pytest.mark.spec("req-qualys-sources-1")
 class TestSourceSwitches:
-    def test_every_source_is_on_by_default(self) -> None:
-        envelope = type("E", (), {"qualified": "qualys:acme", "scope": "qualys", "kind": "qualys_api_credential", "data": {
-            "api_host": HOST, "subscription": "acme-prod", "username": "u", "password": "p"}})()
-        # Every source on, except host assets, which need Asset Management's Read Asset permission too.
-        assert credential_from_envelope(envelope).sources == {"detections": True, "knowledgebase": True, "tags": True, "host_assets": False}
+    def test_every_source_is_declared_never_defaulted(self) -> None:
+        # Explicit over silent defaults: a settings document that leaves a source out is refused, not filled in.
+        _, settings = runconfig.split({"api_host": HOST, "username": "u", "password": "p"})
+        del settings["sources"]["host_assets"]
+        with pytest.raises(SettingsError, match="settings do not match"):
+            subscription_from_settings(settings, HOST)
 
     def test_every_source_off_is_refused(self) -> None:
-        envelope = type("E", (), {"qualified": "qualys:acme", "scope": "qualys", "kind": "qualys_api_credential", "data": {
-            "api_host": HOST, "subscription": "acme-prod", "username": "u", "password": "p",
-            "sources": {"detections": False, "knowledgebase": False, "tags": False}}})()
-        with pytest.raises(CredentialError, match="nothing to read"):
-            credential_from_envelope(envelope)
+        _, settings = runconfig.split({"api_host": HOST, "username": "u", "password": "p",
+                                       "sources": {"detections": False, "knowledgebase": False, "tags": False}})
+        with pytest.raises(SettingsError, match="nothing to read"):
+            subscription_from_settings(settings, HOST)
 
     def test_tags_off_sends_no_post(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
         secrets({"tags": False})

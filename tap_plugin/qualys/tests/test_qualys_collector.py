@@ -5,10 +5,10 @@ The client is the real ReadOnlyClient with its guarded session; only the adapter
 request in these tests went through the allowlist. No socket is opened.
 """
 
+import base64
 import io
 import json
 import socket
-import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -21,11 +21,19 @@ import tap_plugin.computing_core.models  # noqa: F401 — trigger model registra
 import tap_plugin.qualys.models  # noqa: F401 — trigger model registration
 from requests.adapters import HTTPAdapter
 
-from tap_cares.collectors.config import CollectorConfig
 from tap_grid.grift.importer import grift_import
 from tap_plugin.qualys import live
-from tap_plugin.qualys.client import DETECTION_PATH, KNOWLEDGEBASE_PATH, TAG_SEARCH_PATH, ReadOnlyClient
+from tap_plugin.qualys.client import (
+    DETECTION_PATH,
+    GATEWAY_AUTH_PATH,
+    KNOWLEDGEBASE_PATH,
+    TAG_SEARCH_PATH,
+    ReadOnlyClient,
+    check_gateway_auth,
+    gateway_token_claims,
+)
 from tap_plugin.qualys.collectors import qualys_collector
+from tap_plugin.qualys.tests import runconfig
 from tap_plugin.qualys.collectors.qualys_collector import QualysCollector, QualysCollectorError
 from tap_plugin.qualys.decompose import COMPLETE, WINDOW
 from tap_plugin.qualys.identity import subscription_key
@@ -101,9 +109,7 @@ def secrets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         data: dict[str, Any] = {"api_host": HOST, "subscription": "acme-prod", "username": "acme_ro", "password": PASSWORD}
         if scope:
             data["scope"] = scope
-        (tmp_path / "acme.secret.json").write_text(json.dumps({"scope": "qualys", "key": "acme", "kind": "qualys_api_credential", "description": "test", "data": data}))
-
-    monkeypatch.setattr(qualys_collector.secrets_root, "resolve", lambda: tmp_path)
+        runconfig.install(monkeypatch, data)
     write()
     return write
 
@@ -113,7 +119,7 @@ def _collector(monkeypatch: pytest.MonkeyPatch, router: Router) -> QualysCollect
         return ReadOnlyClient(api_host, username, password, ca_bundle=ca_bundle, adapter=router, sleep=lambda s: None)
 
     monkeypatch.setattr(qualys_collector, "client_factory", factory)
-    collector = QualysCollector(CollectorConfig(uuid.uuid4(), uuid.uuid4()))
+    collector = QualysCollector(runconfig.config())
 
     def submit(doc: dict[str, Any]) -> Any:
         imported = grift_import(doc)
@@ -276,23 +282,15 @@ class TestReviewRound1:
             collector.run()
         assert "PROBE_FAILED" in _codes(collector, "error") and not QualysScanRun.objects.exists()
 
-    def test_one_subscription_failing_does_not_stop_the_next(self, secrets, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        second = {"api_host": "https://qualysapi.qg3.apps.qualys.com", "subscription": "other", "username": "u", "password": PASSWORD}
-        (tmp_path / "zzz.secret.json").write_text(json.dumps({"scope": "qualys", "key": "zzz", "kind": "qualys_api_credential", "description": "t", "data": second}))
-        real = live.read
-        calls: list[str] = []
+    def test_a_failed_read_fails_the_run_and_leaks_nothing(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
+        def boom(client, *a, **k):
+            raise RuntimeError("boom " + PASSWORD)
 
-        def flaky(client, *a, **k):
-            calls.append(client.root)
-            if client.root.endswith("qg2.apps.qualys.com"):
-                raise RuntimeError("boom " + PASSWORD)
-            return real(client, *a, **k)
-
-        monkeypatch.setattr(live, "read", flaky)
+        monkeypatch.setattr(live, "read", boom)
         collector = _collector(monkeypatch, Router())
-        collector.run()
-        assert len(calls) == 2 and "SUBSCRIPTION_FAILED" in _codes(collector, "error")
-        assert QualysSubscription.objects.filter(subscription_label="other").exists()
+        with pytest.raises(QualysCollectorError):
+            collector.run()
+        assert "SUBSCRIPTION_FAILED" in _codes(collector, "error")
         assert not QualysSubscription.objects.filter(subscription_key=KEY).exists()
         assert PASSWORD not in json.dumps(collector.results)
 
@@ -349,21 +347,58 @@ class TestKnowledgeBase:
 
 @pytest.mark.django_db
 class TestCredentials:
-    def test_no_credential_fails_the_run(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(qualys_collector.secrets_root, "resolve", lambda: tmp_path)
-        collector = _collector(monkeypatch, Router())
+    @pytest.mark.spec("req-qualys-run-configuration-4")
+    def test_an_envelope_not_loaded_fails_the_run_before_any_read(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
+        router = Router()
+        monkeypatch.setattr(qualys_collector, "resolve_secret", lambda ref: (_ for _ in ()).throw(LookupError(PASSWORD)))
+        collector = _collector(monkeypatch, router)
         with pytest.raises(QualysCollectorError):
             collector.run()
-        assert "NO_CREDENTIAL" in _codes(collector, "error")
+        assert "NOT_CONFIGURED" in _codes(collector, "error") and not router.seen
+        assert PASSWORD not in json.dumps(collector.results)
 
-    def test_a_refused_envelope_leaks_nothing_into_the_run(self, secrets, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        bad = {"api_host": "http://not-https.example", "subscription": "bad", "username": "u" + PASSWORD, "password": PASSWORD, "ca_bundle": PASSWORD}
-        (tmp_path / "bad.secret.json").write_text(json.dumps({"scope": "qualys", "key": "bad", "kind": "qualys_" + PASSWORD, "description": "t", "data": bad}))
-        (tmp_path / "broken.secret.json").write_text('{"scope": "qualys", "data": {"password": "' + PASSWORD)
+    @pytest.mark.spec("req-qualys-run-configuration-4")
+    def test_a_configuration_with_no_secret_ref_fails_the_run(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
+        router = Router()
+        monkeypatch.setattr(qualys_collector, "client_factory", lambda *a, **k: ReadOnlyClient(*a, adapter=router, **k))
+        collector = QualysCollector(runconfig.config(secret_ref=""))
+        with pytest.raises(QualysCollectorError, match="names no secret_ref"):
+            collector.run()
+        assert not router.seen
+
+    def test_a_refused_envelope_leaks_nothing_into_the_run(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        bad = {"api_host": "http://not-https.example", "username": "u" + PASSWORD, "password": PASSWORD, "ca_bundle": PASSWORD}
+        runconfig.install(monkeypatch, bad)
+        router = Router()
+        collector = _collector(monkeypatch, router)
+        with pytest.raises(QualysCollectorError):
+            collector.run()
+        assert "NOT_CONFIGURED" in _codes(collector, "error") and not router.seen
+        assert PASSWORD not in json.dumps(collector.results) and PASSWORD not in str(collector.summary)
+
+    def test_an_envelope_of_another_kind_is_refused(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        runconfig.install(monkeypatch, {"api_host": HOST, "username": "acme_ro", "password": PASSWORD}, kind="github_pat")
         collector = _collector(monkeypatch, Router())
-        collector.run()
-        assert _codes(collector, "warn").count("CREDENTIAL_REFUSED") == 2
-        assert PASSWORD not in json.dumps(collector.results) and PASSWORD not in collector.summary
+        with pytest.raises(QualysCollectorError, match="kind is not"):
+            collector.run()
+
+    @pytest.mark.spec("req-qualys-run-configuration-4")
+    def test_settings_the_schema_refuses_fail_the_run_before_any_read(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
+        router = Router()
+        monkeypatch.setattr(qualys_collector, "client_factory", lambda *a, **k: ReadOnlyClient(*a, adapter=router, **k))
+        settings = dict(runconfig.config().settings)
+        del settings["networks"]  # a setting left out is never defaulted (explicit over silent)
+        collector = QualysCollector(runconfig.config(settings=settings))
+        with pytest.raises(QualysCollectorError, match="settings do not match"):
+            collector.run()
+        assert "NOT_CONFIGURED" in _codes(collector, "error") and not router.seen
+
+    def test_every_source_switched_off_is_refused(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
+        settings = dict(runconfig.config().settings)
+        settings["sources"] = dict.fromkeys(settings["sources"], False)
+        _collector(monkeypatch, Router())  # the transport seam, so nothing could reach a socket
+        with pytest.raises(QualysCollectorError, match="nothing to read"):
+            QualysCollector(runconfig.config(settings=settings)).run()
 
     def test_a_probe_failure_records_no_response_text(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
         odd = b"<HOST_LIST_VM_DETECTION_OUTPUT><RESPONSE><DATETIME>x</DATETIME><HOST_LIST><HOST><DETECTION_LIST><DETECTION><QID>1</QID><TYPE>" + PASSWORD.encode() + b"</TYPE></DETECTION></DETECTION_LIST></HOST></HOST_LIST></RESPONSE></HOST_LIST_VM_DETECTION_OUTPUT>"
@@ -373,8 +408,211 @@ class TestCredentials:
         assert PASSWORD not in json.dumps(collector.results)
         assert "not a detection document" in json.dumps(collector.results)
 
-    def test_self_test_reports_configuration(self, secrets) -> None:
-        assert QualysCollector.self_test().summary == "A credential is configured."
+    def test_self_test_passes_a_usable_configuration(self, secrets) -> None:
+        result = QualysCollector.self_test(runconfig.config())
+        assert result.summary == "The configuration is usable."
+
+    def test_self_test_refuses_an_envelope_not_loaded(self, secrets) -> None:
+        result = QualysCollector.self_test(runconfig.config(secret_ref="qualys:missing"))
+        assert result.summary == "The configuration cannot be used."
+        assert PASSWORD not in json.dumps(result.to_dict() if hasattr(result, "to_dict") else str(result))
+
+
+SUB_UUID = "f972e2cc-69d6-7ebd-80e6-7b9a931475d8"
+POWERED_BY = f"Qualys:USPOD1:{SUB_UUID}:0a1b2c3d-0000-1111-2222-333344445555"
+
+
+class PoweredBy(Router):
+    """The Router, with Qualys's optional account header on every answer."""
+
+    def __init__(self, value: str = POWERED_BY, **overrides: Any) -> None:
+        super().__init__(**overrides)
+        self.value = value
+
+    def answer(self, request: requests.PreparedRequest) -> tuple[int, bytes, dict[str, str]]:
+        status, body, headers = super().answer(request)
+        return status, body, {**headers, "X-Powered-By": self.value}
+
+
+@pytest.mark.django_db
+@pytest.mark.spec("req-qualys-run-configuration-5")
+class TestAccount:
+    """req-qualys-run-configuration-5, req-tap-cares-runconfig-credential-6."""
+
+    def test_the_reported_subscription_is_confirmed_before_any_batch(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
+        from tap_cares import run_record
+
+        monkeypatch.setattr(run_record, "previous_account_identity", lambda config: None)
+        collector = _collector(monkeypatch, PoweredBy())
+        submitted: list[str | None] = []
+        real = collector.submit_grift
+        monkeypatch.setattr(collector, "submit_grift", lambda doc: (submitted.append(collector._account_identity), real(doc))[1])
+        collector.run()
+        assert collector._account_identity == f"powered_by:USPOD1:{SUB_UUID}"
+        assert submitted and set(submitted) == {f"powered_by:USPOD1:{SUB_UUID}"}
+        assert "ACCOUNT_CONFIRMED" in _codes(collector, "info")
+
+    def test_another_subscription_ends_the_run_misconfigured_before_any_write(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
+        from tap_cares import run_record
+
+        monkeypatch.setattr(run_record, "previous_account_identity", lambda config: "powered_by:USPOD1:00000000-0000-0000-0000-000000000000")
+        collector = _collector(monkeypatch, PoweredBy())
+        with pytest.raises(run_record.AccountMismatchError):
+            collector.run()
+        assert not QualysScanRun.objects.exists()
+
+    def test_no_header_reads_on_and_says_the_account_is_unconfirmed(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
+        collector = _collector(monkeypatch, Router())
+        collector.run()
+        assert "ACCOUNT_UNCONFIRMED" in _codes(collector, "warn") and collector._account_identity is None
+        assert QualysScanRun.objects.filter(subscription_key=KEY).exists()
+
+    def test_a_header_of_another_shape_is_not_an_identity(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
+        collector = _collector(monkeypatch, PoweredBy("PHP/8.3"))
+        collector.run()
+        assert "ACCOUNT_UNCONFIRMED" in _codes(collector, "warn")
+
+    def test_a_powered_by_configuration_never_logs_in_at_the_gateway(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(qualys_collector, "gateway_factory", _refuse_gateway)
+        collector = _collector(monkeypatch, PoweredBy())
+        collector.run()
+        assert "ACCOUNT_CONFIRMED" in _codes(collector, "info")
+
+
+CUSTOMER = "4d1f0c5e-7a2b-4c3d-9e8f-0a1b2c3d4e5f"
+
+
+def _jwt(claims: dict[str, Any]) -> bytes:
+    def part(value: Any) -> str:
+        return base64.urlsafe_b64encode(json.dumps(value).encode()).rstrip(b"=").decode()
+
+    return f"{part({'alg': 'RS256'})}.{part(claims)}.c2ln".encode()
+
+
+TOKEN = _jwt({"customerUuid": CUSTOMER, "customerIntId": 4242, "userName": "acme_ro"})
+
+
+class Gateway(PoweredBy):
+    """The Router with the header, plus the gateway login, answered from ``gateway`` (status, body)."""
+
+    def __init__(self, gateway: tuple[int, bytes] = (200, TOKEN), **overrides: Any) -> None:
+        super().__init__(**overrides)
+        self.gateway = gateway
+
+    def answer(self, request: requests.PreparedRequest) -> tuple[int, bytes, dict[str, str]]:
+        if (request.url or "").startswith(runconfig.GATEWAY):
+            return (*self.gateway, {}) if urlsplit(request.url).path == GATEWAY_AUTH_PATH else (404, b"", {})
+        return super().answer(request)
+
+
+def _refuse_gateway(*a: Any, **k: Any) -> Any:
+    raise AssertionError("this configuration must not log in at the gateway")
+
+
+@pytest.mark.django_db
+@pytest.mark.spec("req-qualys-account-token-2")
+class TestAccountFromTheGatewayToken:
+    """req-qualys-account-token: the account a gateway login's token names, for a gateway_token configuration."""
+
+    @pytest.fixture
+    def gateway_config(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        runconfig.install(monkeypatch, {"api_host": HOST, "username": "acme_ro", "password": PASSWORD, "account_source": "gateway_token"})
+
+    def _collector(self, monkeypatch: pytest.MonkeyPatch, router: Gateway) -> QualysCollector:
+        monkeypatch.setattr(qualys_collector, "gateway_factory", lambda *a, **k: gateway_token_claims(*a, adapter=router, **k))
+        return _collector(monkeypatch, router)
+
+    def test_the_token_customer_is_confirmed_before_any_batch(self, gateway_config, monkeypatch: pytest.MonkeyPatch) -> None:
+        from tap_cares import run_record
+
+        monkeypatch.setattr(run_record, "previous_account_identity", lambda config: None)
+        router = Gateway()
+        collector = self._collector(monkeypatch, router)
+        submitted: list[str | None] = []
+        real = collector.submit_grift
+        monkeypatch.setattr(collector, "submit_grift", lambda doc: (submitted.append(collector._account_identity), real(doc))[1])
+        collector.run()
+        assert collector._account_identity == f"gateway_token:{CUSTOMER}"
+        assert submitted and set(submitted) == {f"gateway_token:{CUSTOMER}"}
+        # The header is there too, and is not consulted: the source is the configuration's, never a precedence.
+        assert "ACCOUNT_CONFIRMED" in _codes(collector, "info")
+        (login,) = [r for r in router.seen if (r.url or "").startswith(runconfig.GATEWAY)]
+        assert login.method == "POST" and "Authorization" not in login.headers
+        check_gateway_auth(login.url or "", login.body, runconfig.GATEWAY)
+
+    def test_another_customer_ends_the_run_misconfigured_before_any_write(self, gateway_config, monkeypatch: pytest.MonkeyPatch) -> None:
+        from tap_cares import run_record
+
+        monkeypatch.setattr(run_record, "previous_account_identity", lambda config: "gateway_token:00000000-0000-0000-0000-000000000000")
+        with pytest.raises(run_record.AccountMismatchError):
+            self._collector(monkeypatch, Gateway()).run()
+        assert not QualysScanRun.objects.exists()
+
+    def test_a_header_identity_from_before_is_another_account(self, gateway_config, monkeypatch: pytest.MonkeyPatch) -> None:
+        # A source prefix keeps the two from ever comparing as one: switching source is a new secret_ref.
+        from tap_cares import run_record
+
+        monkeypatch.setattr(run_record, "previous_account_identity", lambda config: f"powered_by:USPOD1:{SUB_UUID}")
+        with pytest.raises(run_record.AccountMismatchError):
+            self._collector(monkeypatch, Gateway()).run()
+
+    @pytest.mark.spec("req-qualys-account-token-4")
+    @pytest.mark.parametrize(
+        "answer",
+        [(200, _jwt({"sub": CUSTOMER})), (200, _jwt({"customerUuid": "not a uuid"})), (401, b'{"message": "bad credentials"}'),
+         (302, b""), (200, b"<html>not a token</html>"), (200, b"a.b")],
+    )
+    def test_no_customer_reads_on_unconfirmed_and_leaks_nothing(self, gateway_config, monkeypatch: pytest.MonkeyPatch, answer: tuple[int, bytes]) -> None:
+        collector = self._collector(monkeypatch, Gateway(answer))
+        collector.run()
+        assert "ACCOUNT_UNCONFIRMED" in _codes(collector, "warn") and collector._account_identity is None
+        assert QualysScanRun.objects.filter(subscription_key=KEY).exists()
+        recorded = json.dumps(collector.results, default=str)
+        assert CUSTOMER not in recorded and PASSWORD not in recorded and TOKEN.decode() not in recorded
+
+    @pytest.mark.spec("req-qualys-account-token-4")
+    def test_an_unconfirmed_token_names_its_claims_and_not_their_values(self, gateway_config, monkeypatch: pytest.MonkeyPatch) -> None:
+        collector = self._collector(monkeypatch, Gateway((200, _jwt({"sub": CUSTOMER, "userName": "acme_ro"}))))
+        collector.run()
+        (warn,) = [e for e in collector.results["warn"] if e.get("message_code") == "ACCOUNT_UNCONFIRMED"]
+        assert warn["message_data"]["claims"] == ["sub", "userName"]
+        assert CUSTOMER not in json.dumps(warn) and "acme_ro" not in json.dumps(warn)
+
+    def test_the_login_is_sent_once_and_never_retried(self, gateway_config, monkeypatch: pytest.MonkeyPatch) -> None:
+        router = Gateway((503, b""))
+        self._collector(monkeypatch, router).run()
+        assert len([r for r in router.seen if (r.url or "").startswith(runconfig.GATEWAY)]) == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.spec("req-qualys-account-token-3")
+def test_a_configuration_without_an_account_check_says_so_and_sends_no_login(monkeypatch: pytest.MonkeyPatch) -> None:
+    runconfig.install(monkeypatch, {"api_host": HOST, "username": "acme_ro", "password": PASSWORD, "account_source": "none"})
+    monkeypatch.setattr(qualys_collector, "gateway_factory", _refuse_gateway)
+    collector = _collector(monkeypatch, PoweredBy())
+    collector.run()
+    assert "ACCOUNT_NOT_CHECKED" in _codes(collector, "info") and collector._account_identity is None
+    assert "ACCOUNT_UNCONFIRMED" not in _codes(collector, "warn")
+
+
+@pytest.mark.spec("req-qualys-run-configuration-1")
+def test_the_declaration_is_what_registration_accepts() -> None:
+    from tap_cares.run_configuration import check_declaration
+
+    declaration = check_declaration(QualysCollector)
+    assert declaration.configurable and declaration.schema_version == 1
+    assert declaration.overlap_within_configuration is False and declaration.overlap_across_configurations is True
+    assert set(declaration.secret_kinds) == {"qualys_api_credential"}
+
+
+@pytest.mark.spec("req-qualys-run-configuration-6")
+def test_the_example_settings_validate() -> None:
+    import jsonschema
+
+    from tap_plugin.qualys.credential import SETTINGS_SCHEMA_PATH, settings_schema
+
+    example = json.loads((SETTINGS_SCHEMA_PATH.parent / "examples" / "qualys-example.settings.json").read_text())
+    jsonschema.validate(example, settings_schema())
 
 
 @pytest.mark.django_db

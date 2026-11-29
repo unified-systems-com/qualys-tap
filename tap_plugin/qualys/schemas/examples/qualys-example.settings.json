@@ -1,0 +1,8 @@
+{
+  "subscription": "acme-prod",
+  "scope": {"by": "tags", "tag_ids": [1]},
+  "sources": {"detections": true, "knowledgebase": true, "tags": true, "host_assets": false},
+  "integrations": {"aws": false},
+  "networks": {"mode": "declared", "default": "corp"},
+  "account": {"source": "gateway_token"}
+}

@@ -32,14 +32,27 @@ and the host asset search, which reads the inventory of hosts the detection read
 Each body is built here from a fixed template whose only variables are digits, and ``send`` refuses any POST
 whose path, query or body is not exactly that, so a POST can carry no other criteria and no write.
 
+One request goes to a second host: the gateway login (req-qualys-account-token; ruled Q52, 2026-11-29), which
+Qualys documents as ``POST <gateway>/auth`` with a form body of ``username``, ``password`` and ``token=true``,
+answered with a JWT. A run configuration whose ``account.source`` is ``gateway_token`` sends it once, after the
+reads, only to learn which customer the login belongs to. It leaves through its own guarded session
+(:class:`_GatewaySession`), rooted at the envelope's declared ``gateway_host``, which refuses every other method,
+path, query, body and content type and the same overrides as the API session. It is sent once and never retried,
+because repeated failed logins can lock a Qualys user. The token is read, its payload decoded without verifying
+its signature (the same TLS trust as the header), and dropped: only the claim names and ``customerUuid`` leave
+:func:`gateway_token_claims`, and no message carries the token or any other claim's value.
+
 Two more reads are on the list for the observation command (req-qualys-observe): the two output DTDs, each a
 GET with no parameters at all. An anonymous client, which holds no credential, may send only those two, so
 the command can ask whether Qualys serves them without one. An optional observer sees every response
 (status, response headers, the names of the request headers, and the body) so the command can record it.
 """
 
+import base64
+import binascii
 import functools
 import http.cookiejar
+import json
 import math
 import re
 import threading
@@ -47,7 +60,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import SplitResult, parse_qsl, urlsplit
+from urllib.parse import SplitResult, parse_qsl, urlencode, urlsplit
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -274,6 +287,36 @@ class _GuardedSession(requests.Session):
         return super().send(request, **kwargs)
 
 
+class _GatewaySession(requests.Session):
+    """A session whose ``send`` admits only the gateway login, to the one declared gateway host."""
+
+    def __init__(self, root: str, verify: bool | str) -> None:
+        super().__init__()
+        self._root = root
+        self._verify = verify
+        self.trust_env = False
+        self.cookies.set_policy(http.cookiejar.DefaultCookiePolicy(allowed_domains=[]))
+        self.headers.update({"X-Requested-With": USER_AGENT, "User-Agent": USER_AGENT})
+
+    def send(self, request: requests.PreparedRequest, **kwargs: Any) -> requests.Response:  # type: ignore[override]
+        if request.method != "POST":
+            raise TransportRefused("only the gateway login is sent to the gateway")
+        check_gateway_auth(request.url or "", request.body, self._root)
+        if request.headers.get("Content-Type") != GATEWAY_CONTENT_TYPE:
+            raise TransportRefused(f"the gateway login is sent as {GATEWAY_CONTENT_TYPE}")
+        if "Authorization" in request.headers:
+            raise TransportRefused("the gateway login carries its login in the body, never a header")
+        if kwargs.get("verify") is False or kwargs.get("verify") != self._verify:
+            raise TransportRefused("TLS verification cannot be overridden")
+        if kwargs.get("cert") or kwargs.get("proxies"):
+            raise TransportRefused("a client certificate or proxy cannot be set per request")
+        if "Cookie" in request.headers:
+            raise TransportRefused("a request carrying a cookie is refused")
+        if kwargs.get("allow_redirects", True):
+            raise TransportRefused("redirects are never followed")
+        return super().send(request, **kwargs)
+
+
 @dataclass
 class Response:
     """A read's body and the headers worth recording (no credential-bearing header is kept)."""
@@ -300,6 +343,132 @@ class Exchange:
 
 
 Observer = Callable[[Exchange], None]
+
+#: Qualys's optional account header, ``Qualys:<POD_ID>:<SUB_UUID>:<USER_UUID>``, which Qualys Support enables
+#: per subscription (docs.qualys.com, "Tracking API usage by user").
+#: A UUID in its canonical 8-4-4-4-12 hex form, the only shape an account identity is taken in: a looser one
+#: would confirm a value such as ``--------`` that names no account.
+_UUID = r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
+_POWERED_BY = re.compile(rf"^Qualys:([A-Za-z0-9_.-]+):({_UUID}):({_UUID})$")
+
+
+def account_identity(powered_by: str | None) -> str | None:
+    """The subscription an X-Powered-By header names, as ``<POD_ID>:<SUB_UUID>``; None when absent or not that shape.
+
+    The user part is left out: the account is the subscription, and another user of the same subscription is
+    the same account.
+    """
+    match = _POWERED_BY.match((powered_by or "").strip())
+    return f"{match.group(1)}:{match.group(2).lower()}" if match else None
+
+
+#: The gateway login's path on the declared gateway host (req-qualys-account-token).
+GATEWAY_AUTH_PATH = "/auth"
+GATEWAY_CONTENT_TYPE = "application/x-www-form-urlencoded"
+#: A compact JWT: three base64url segments, the signature possibly empty; the payload is the middle one.
+_JWT = re.compile(r"[A-Za-z0-9_-]+\.([A-Za-z0-9_-]+)\.[A-Za-z0-9_-]*")
+#: The shape a customerUuid claim must have to be an identity: the same shape as the header's subscription UUID.
+_CUSTOMER_UUID = re.compile(_UUID)
+#: The shape a claim name must have to be reported. A JSON key can hold any text, and a name is reported outside
+#: the transport (the run's event, the observation report), so one of another shape is counted, never shown.
+_CLAIM_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.:-]*")
+
+
+def gateway_auth_body(username: str, password: str) -> bytes:
+    """The gateway login's form body: the login and ``token=true``, nothing else."""
+    return urlencode([("username", username), ("password", password), ("token", "true")]).encode("ascii")
+
+
+def check_gateway_auth(url: str, body: Any, root: str) -> None:
+    """Refuse anything but the gateway login under ``root``, with a body of exactly its three fields."""
+    parts = _check_origin(url, root)
+    if parts.path != GATEWAY_AUTH_PATH:
+        raise TransportRefused(f"only {GATEWAY_AUTH_PATH} is sent to the gateway")
+    if parts.query:
+        raise TransportRefused("the gateway login takes no query")
+    try:
+        pairs = parse_qsl(body.decode("ascii"), keep_blank_values=True, strict_parsing=True) if isinstance(body, bytes) else None
+    except (UnicodeDecodeError, ValueError):
+        pairs = None
+    if not pairs or [name for name, _ in pairs] != ["username", "password", "token"] or pairs[2][1] != "true" or not (pairs[0][1] and pairs[1][1]):
+        raise TransportRefused("the gateway login carries a body of the wrong shape")
+
+
+@dataclass(frozen=True)
+class TokenClaims:
+    """What the gateway token said: its claim names, and ``customerUuid`` when it is one. Never the token.
+
+    ``withheld`` counts the claim names not of the reportable shape, which ``names`` leaves out.
+    """
+
+    names: tuple[str, ...]
+    customer_uuid: str | None
+    withheld: int = 0
+
+
+def token_claims(body: bytes) -> TokenClaims:
+    """The claims of the JWT a gateway login answered with; ReadFailed when the answer is not a bare JWT.
+
+    The signature is not verified: the token is trusted as far as the TLS connection it came over, as the header
+    is. No message here carries any part of the body.
+    """
+    try:
+        text = body.strip().decode("ascii")
+    except UnicodeDecodeError:
+        raise ReadFailed("the gateway's answer is not a bare JWT") from None
+    match = _JWT.fullmatch(text)
+    if match is None:
+        raise ReadFailed("the gateway's answer is not a bare JWT")
+    segment = match.group(1)
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4)))
+    except (binascii.Error, ValueError):
+        raise ReadFailed("the gateway token's payload is not JSON") from None
+    if not isinstance(payload, dict):
+        raise ReadFailed("the gateway token's payload is not a JSON object")
+    uuid = payload.get("customerUuid")
+    customer = uuid.lower() if isinstance(uuid, str) and _CUSTOMER_UUID.fullmatch(uuid) else None
+    names = tuple(sorted(name for name in payload if _CLAIM_NAME.fullmatch(name)))
+    return TokenClaims(names=names, customer_uuid=customer, withheld=len(payload) - len(names))
+
+
+def gateway_token_claims(
+    gateway_host: str, username: str, password: str, *, ca_bundle: str | None = None, adapter: HTTPAdapter | None = None
+) -> TokenClaims:
+    """Log in at the gateway once and return the token's claims (req-qualys-account-token); the token is dropped.
+
+    Raises ReadFailed for an answer that is not a 2xx bare JWT, or a request that was not answered (naming only
+    the status or the error's type), and TransportRefused for a request the guard will not send. Never retried.
+    The caller bounds it with its own ceiling.
+    """
+    if not (username and password):
+        raise TransportRefused("the gateway login needs a username and a password")
+    root = canonical_api_host(gateway_host)
+    verify: bool | str = ca_bundle or True
+    url, body = f"{root}{GATEWAY_AUTH_PATH}", gateway_auth_body(username, password)
+    check_gateway_auth(url, body, root)
+    session = _GatewaySession(root, verify)
+    try:
+        if adapter is not None:
+            session.mount("https://", adapter)
+        prepared = session.prepare_request(requests.Request("POST", url, data=body, headers={"Content-Type": GATEWAY_CONTENT_TYPE}))
+        try:
+            raw = session.send(prepared, verify=verify, allow_redirects=False, stream=True, timeout=(CONNECT_TIMEOUT, READ_TIMEOUT))
+        except requests.RequestException as exc:
+            raise ReadFailed(f"the gateway login was not answered ({type(exc).__name__})") from None
+        try:
+            if not 200 <= raw.status_code < 300:
+                raise ReadFailed(f"the gateway answered HTTP {raw.status_code}", status=raw.status_code)
+            try:
+                answer = _read(raw)
+            except requests.RequestException as exc:
+                raise ReadFailed(f"the gateway's answer was cut short ({type(exc).__name__})") from None
+        finally:
+            raw.close()
+    finally:
+        session.close()
+    return token_claims(answer)
+
 
 _RECORDED = re.compile(r"^x-(ratelimit|concurrency-?limit)-", re.I)
 
@@ -334,6 +503,9 @@ class ReadOnlyClient:
         self._abandoned: _Attempt | None = None
         # Calls are serial: one request (and its throttling waits) at a time, whatever the caller's threads do.
         self._lock = threading.Lock()
+        #: The X-Powered-By header of the first 200 this client read, or None when Qualys sent none
+        #: (req-qualys-run-configuration-5): it names the subscription the credential reached.
+        self.powered_by: str | None = None
 
     def _new_session(self) -> _GuardedSession:
         # Without an injected adapter (every production caller), the session builds its own HTTPAdapter, so a
@@ -428,6 +600,8 @@ class ReadOnlyClient:
                 assert raw is not None
                 headers = {k: v for k, v in raw.headers.items() if _RECORDED.match(k)}
                 if raw.status_code == 200:
+                    if self.powered_by is None:
+                        self.powered_by = raw.headers.get("X-Powered-By") or None
                     return Response(url=url, status=200, body=outcome.body, headers=headers, waits=attempt)
                 if raw.status_code == 409 and (code := _return_code(outcome.body)) in THROTTLE_CODES:
                     wait = _wait_seconds(raw.headers)

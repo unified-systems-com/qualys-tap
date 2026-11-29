@@ -23,7 +23,7 @@ Qualys already does the hard part. Its agents and scanners find vulnerabilities,
 
 Eight consequences shape v0:
 
-1. **Read-only actions only.** Every request the plugin can send is on an enumerated list of read operations, and the transport refuses everything else. Every detection and knowledge-base read is a GET, because every read Qualys documents for them accepts one. A POST is admitted only for a read that has no GET form, named on the list by a spec change (ruled 2026-11-20, Q8a); the one such read is the tag search, whose body can carry paging and nothing else (ruled 2026-11-23, `req-qualys-tags`). The credential is a Reader user with API access only, scoped to the in-scope asset groups or tags, so a bug here cannot change Qualys.
+1. **Read-only actions only.** Every request the plugin can send is on an enumerated list of read operations, and the transport refuses everything else. Every detection and knowledge-base read is a GET, because every read Qualys documents for them accepts one. A POST is admitted only for a read that has no GET form, named on the list by a spec change (ruled 2026-11-20, Q8a); the two such reads are the tag search, whose body can carry paging and nothing else (ruled 2026-11-23, `req-qualys-tags`), and the host asset search (`req-qualys-host-assets`). One request goes to a second host: for a run configuration that asks for it, one login to the platform's gateway, whose token names the customer, so the run can confirm which account it reached (ruled 2026-11-29, Q52; `req-qualys-account-token`). It changes nothing in Qualys, and its token is decoded and dropped. The credential is a Reader user with API access only, scoped to the in-scope asset groups or tags, so a bug here cannot change Qualys.
 2. **Qualys's data in Qualys's shape; link, never merge.** The subscription, scan run, host, detection and QID are Qualys-owned nodes. The EC2 instance, the package and the shared vulnerability belong to other plugins and are reached by edge. A ruled exception (2026-11-17, for every scanner): beside its own records the plugin writes `compliance_core`'s neutral finding, one per Qualys host and CVE. It also creates the shared vulnerability record a CVE names when the grid holds none, and gives a record with no CVSS score the one Qualys's knowledge base carries. Following the Tenable ruling of 2026-11-19 (Q62), adopted here on 2026-11-20 (Q8b), a package a parser is sure of is created with its key fields only when the grid holds none. Nothing else on a record another producer shares is changed. The EC2 instance is never written.
 3. **Qualys says when a detection is fixed.** A detection resolves only when Qualys reports it `Fixed`. Qualys marks a detection fixed only after a scan or an agent check looked for it and did not find it, which is a better test than any absence the plugin could infer. So a detection that is merely absent from a read never resolves (ruled 2026-11-20, Q7c).
 4. **Three states, never two.** Several situations are each recorded as what they are, never as clean or as "no package": a scope that could not be read, a page that failed validation, a QID with no knowledge-base record, a detection whose result text has no parser, and a parser that failed. A fact nothing observed is `null`.
@@ -65,7 +65,9 @@ Eight consequences shape v0:
 
 | RID | Name | Status | Notes |
 | --- | --- | --- | --- |
-| req-qualys-connection | [Connection And Credential](#connection-and-credential) | In Development | One operator-owned envelope per subscription: API host, subscription label, Reader credential, optional CA bundle and scope; never fields on a node |
+| req-qualys-connection | [Connection And Credential](#connection-and-credential) | In Development | One operator-owned envelope per login: API host, Reader credential, optional CA bundle; never fields on a node |
+| req-qualys-run-configuration | [Run Configuration](#run-configuration) | In Development | A run reads one configuration: its settings name the subscription, scope, sources, integrations and networks and the account source, every one declared; its `secret_ref` names the envelope; the account Qualys reports is confirmed before any batch |
+| req-qualys-account-token | [The Account From A Gateway Token](#the-account-from-a-gateway-token) | In Development | A configuration whose account source is `gateway_token` logs in once at the declared gateway host and confirms the customer its token names before any batch; the token is decoded for that and dropped |
 | req-qualys-transport | [The Read-Only Transport](#the-read-only-transport) | In Development | One `send` that admits only enumerated read operations, bound to the API host; serial calls; 409 classified by code; bounded input; `defusedxml` |
 | req-qualys-probe | [Probe And Provenance](#probe-and-provenance) | In Development | A one-host first page confirms the credential and version; rate-limit headers and end-of-support text recorded on the run |
 | req-qualys-contract-extract | [Contract Extract And Offline Tests](#contract-extract-and-offline-tests) | In Development | A generated extract of the DTD elements read, tests with no network, every response checked before any node is written |
@@ -84,7 +86,7 @@ Eight consequences shape v0:
 | req-qualys-file-import | [Export Archive Import](#export-archive-import) | In Development | The collector loads an archive from `tools/qualys-export/` through the same parser, contract check and resolution rules, recorded as file-sourced |
 | req-qualys-fips | [FIPS Posture](#fips-posture) | In Development | `requests` over the system OpenSSL and pure-Python `defusedxml`, declared in `[fips]` |
 | req-qualys-tags | [Asset Tags](#asset-tags) | In Development | Every tag the credential can see, from the tag search, as a node keyed by tag id, linked to its subscription and its children; a complete list withdraws a tag it lacks |
-| req-qualys-sources | [Source Switches](#source-switches) | In Development | Detections, the knowledge base and tags each switched on or off per envelope, all on by default; a source switched off is recorded as not read, never as empty |
+| req-qualys-sources | [Source Switches](#source-switches) | In Development | Detections, the knowledge base, tags and host assets each declared on or off in the run configuration; a source switched off is recorded as not read, never as empty |
 | req-qualys-host-assets | [Host Inventory](#host-inventory) | In Development | Opt-in: each read host's interfaces, open ports and software from the Asset Management host asset search, kept on the host as returned; ENIs minted with the AWS integration |
 | req-qualys-chunked-write | [Chunked Write](#chunked-write) | In Development | A run is written as bounded batches, each its own transaction, opening first and a seal last, so a big run cannot exhaust Postgres's lock table and a failure never moves the watermark |
 | req-qualys-event-time | [Event Time](#event-time) | In Development | Each model's event time declared for core's `req-grid-entity-event-time`: a detection's first found time, a QID's published time, none for the rest |
@@ -93,7 +95,7 @@ Eight consequences shape v0:
 | req-qualys-ignored-disabled | Acting On Ignored And Disabled | Backlog | What a consumer should make of `IS_IGNORED` and `IS_DISABLED`; v0 stores both flags and acts on neither |
 | req-qualys-json-api | JSON Detection API | Backlog | The `/vmrs/api/1.0` JSON host detection API, a limited release today, as a second read path behind the same vocabulary |
 | req-qualys-installed-software | [Installed Software](#installed-software) | In Development | Each EC2 host's software from the host asset search, as `INSTALLS_PACKAGE` from its shared computing_core host to each package, the ecosystem from the OS |
-| req-qualys-host-network | [Host Network](#host-network) | In Development | Each EC2 host's interface addresses and open ports on computing_core, on the networks the envelope declares (`Internet` for public addresses) |
+| req-qualys-host-network | [Host Network](#host-network) | In Development | Each EC2 host's interface addresses and open ports on computing_core, on the networks the run configuration declares (`Internet` for public addresses) |
 | req-qualys-shared-facts | Shared Facts | Backlog | Interfaces, addresses and ports written to computing_core once it can key them (computing-core-tap#32 and #77; form-3 keys, unified-systems-com/tap#1355). No plugin writes these yet: Tenable has the plan and declared edges but no collector (survey 2026-11-24) |
 | req-qualys-other-clouds | Azure And GCP Links | Backlog | The same exact-id link for hosts Qualys reports on Azure or GCP, once a provider plugin holds those instances |
 | req-qualys-aws | [AWS Integration](#aws-integration) | In Development | Opt-in (`integrations.aws`): mint the aws_core nodes and edges Qualys's metadata names, only where aws_core holds none; supersedes the Backlog row for creating absent EC2 instances (ruled 2026-11-23, Q38) |
@@ -108,31 +110,99 @@ RID: `req-qualys-connection`
 
 Status: `In Development`
 
-How the collector knows which Qualys subscription to read and how to authenticate. The settings and the credential live together in one operator-owned secret envelope per subscription, never in a field on a grid node. Whoever can edit a node must not be able to point a credential at another host or quietly narrow what a compliance view sees.
+How the collector authenticates to Qualys. The login lives in one operator-owned secret envelope, never in a field on a grid node, and the envelope holds only the login and what a liveness check needs to reach it: the API host, the gateway host and the CA bundle (George, cares-config Q5/Q6/Q8, 2026-11-27; `req-tap-cares-runconfig-credential`). Which subscription it is, what is in scope and what a run reads are the run configuration's settings (`req-qualys-run-configuration`). Whoever can edit an ordinary node must not be able to point a credential at another host.
 
 #### Implementation
 
-The secret is a plugin secret: its consumer is the Qualys collector, so the envelope's scope is `qualys`. Its key is chosen by the operator to name the subscription, and the file is `<key>.secret.json` under the secrets root, never in a repository. Its kind is `qualys_api_credential`, a kind this plugin owns. The collector validates `data` against `tap_plugin/qualys/schemas/qualys_api_credential.schema.json` with `require_secret_kind` before any request. The schema is strict, with a `description` on the top level and every field. `data` holds:
+The secret is a plugin secret: its consumer is the Qualys collector, so the envelope's scope is `qualys`. Its key is chosen by the operator to name the subscription, and the file is `<key>.secret.json` under the secrets root, never in a repository. Its kind is `qualys_api_credential`, a kind this plugin owns and declares in the collector's `SECRET_KINDS`. Core resolves the envelope a configuration's `secret_ref` names and validates it at run start; the collector validates `data` against `tap_plugin/qualys/schemas/qualys_api_credential.schema.json` again before any request. `api_host`, `gateway_host` and `ca_bundle` are marked `"x-tap-secret": false`, so the masker leaves them readable; the username and password stay masked. The schema is strict, with a `description` on the top level and every field. `data` holds:
 
 - `api_host`: the platform's API root, such as `https://qualysapi.qg2.apps.qualys.com`, from Qualys's platform identification page. `https://` only. Required. Host and scheme are lower-cased. A URL with userinfo, a path, a query or a fragment is refused before any request.
-- `subscription`: an operator-chosen label naming the subscription, such as `acme-prod`. Required. Qualys is a shared service, so many subscriptions answer on one API host, and the host alone cannot identify one. Whether Qualys reports a subscription identifier the plugin could read instead is open in the observation ledger (`subscription-identity`).
+- `gateway_host`: the platform's API gateway root from the same row of that page, such as `https://gateway.qg2.apps.qualys.com`. Required, and declared, never derived from `api_host`: Qualys's private platforms name their gateway `qualysgateway.<base>` rather than `gateway.<base>`, so no rule maps one to the other. The same refusals as `api_host`. Only a run configuration whose `account.source` is `gateway_token` sends anything to it (`req-qualys-account-token`).
 - `username`, `password`: a Qualys user with the Reader role and the API Access permission, without UI access where the subscription allows. Required. A username containing `:` is refused, because HTTP Basic separates the user from the password with one.
 - `ca_bundle`: the absolute path of a PEM file on the host, never its contents. Optional.
-- `sources`: optional, an object of booleans, `detections`, `knowledgebase` and `tags`, each on unless set `false` (`req-qualys-sources`). An envelope with every source off is refused, because it has nothing to read.
-- `scope`: optional server-side filters, an object with at most one of `asset_group_ids` (a list of integers) or `tag_ids` (a list of integers), sent as Qualys's `ag_ids`, or as `use_tags=1&tag_set_by=id&tag_include_selector=any&tag_set_include=<ids>` (a host matching any one of the tags; the standing scope has no other selector). The scope is the subscription's **standing scope**: it is recorded on the subscription node and on every run, and a read made with it is a complete read of that scope (`req-qualys-detection-read`, `req-qualys-states`).
 
-The envelope's description states the least-privilege shape: a Reader with API access only, scoped to the asset groups or tags that hold the in-scope AWS hosts. The collector reads every envelope in scope `qualys`. Each yields one subscription node, keyed by the canonical `api_host` and the `subscription` label together, encoded without ambiguity (`req-qualys-subscription-run`). An envelope that fails validation fails only its own run, naming `qualys:<key>`. These credentials have no scannable shape: a Qualys username carries a subscription prefix but no issuer marker, and the password is free text. So no `CredentialPattern` and no entropy rule is added. Protection rests on the envelope layer, the leak guard, `.gitignore` and redaction. The credential reaches `requests` as an auth tuple, never in a URL. No object holding it shows it in its `__repr__`, and no log line, scan-run field or exception carries a value.
+Nothing else: a run setting in the envelope (`subscription`, `scope`, `sources`, `integrations`, `networks`) is refused by the schema, so an envelope from before the run configuration fails loudly rather than being half read.
+
+The envelope's description states the least-privilege shape: a Reader with API access only, scoped to the asset groups or tags that hold the in-scope AWS hosts. A run reads only the envelope its configuration names; the observation command, a host tool, still lists every envelope in scope `qualys`. An envelope that fails validation fails only the runs that name it, naming `qualys:<key>`. These credentials have no scannable shape: a Qualys username carries a subscription prefix but no issuer marker, and the password is free text. So no `CredentialPattern` and no entropy rule is added. Protection rests on the envelope layer, the leak guard, `.gitignore` and redaction. The credential reaches `requests` as an auth tuple, never in a URL. No object holding it shows it in its `__repr__`, and no log line, scan-run field or exception carries a value.
 
 #### Acceptance Criteria
 
 | ACID | Title | Status | Description | Notes |
 | --- | --- | --- | --- | --- |
-| req-qualys-connection-1 | Settings Are Not Nodes | Proposed | No node type declares a credential, CA-bundle or scope field, and the collector reads no connection setting from the grid. The subscription node holds the canonical API host and label as identity, written from the envelope and never read back to decide where to connect. | |
+| req-qualys-connection-1 | The Login Is Not A Node | Proposed | No node type declares a credential or CA-bundle field, and the collector reads no connection setting from an ordinary node. The subscription node holds the canonical API host and label as identity, never read back to decide where to connect; the run configuration, which core guards with its own permission, holds the label and the run settings. | Revised 2026-11-28 for the run configuration. |
 | req-qualys-connection-2 | Secret Never Echoed | Proposed | The username and password are absent from logs, scan-run properties, exception text and every `__repr__`, including when a request fails; a test fails a request and searches all of them. | |
 | req-qualys-connection-3 | HTTPS Only, Strict Host | Proposed | An `api_host` that is not `https://`, or carries userinfo, a path, a query or a fragment, is refused before any request; two spellings of one host give one key. | Qualys serves its API only over HTTPS. |
-| req-qualys-connection-4 | One Envelope Per Subscription | Proposed | Two envelopes yielding the same subscription key refuse the run before any request, naming both keys. | Two credentials for one subscription would make a detection set ambiguous. |
-| req-qualys-connection-5 | Strict Credential Schema | Proposed | The schema admits only the fields above, every one described; a wrong kind or shape fails that subscription's run before any request, naming `qualys:<key>` and never a value. | |
+| req-qualys-connection-4 | One Envelope Per Run | Proposed | A run reads exactly the one envelope its configuration names, never discovers others; two configurations naming one subscription serialize on its hold, and a run that finds a newer read held writes nothing. | Revised 2026-11-28: the cross-envelope duplicate check moved with the label into the configuration. |
+| req-qualys-connection-5 | Strict Credential Schema | Proposed | The schema admits only the fields above, every one described, and refuses a run setting; a wrong kind or shape fails the run before any request, naming `qualys:<key>` and never a value. | |
 | req-qualys-connection-6 | Undetectability Is Recorded | Proposed | The spec states these credentials have no scannable shape; a test asserts no `CredentialPattern` was added. | Silence would look like coverage. |
+
+### Run Configuration
+----
+RID: `req-qualys-run-configuration`
+
+Status: `In Development`
+
+What one run reads. Core's run configuration (`tap_cares/specs/spec-tap-cares-run-configuration.md`, tap#308) gives every run exactly one configuration: its settings and the `secret_ref` of the envelope that logs in. The settings hold everything about a subscription that is not the login, so that a credential's envelope can be shared, rotated and liveness-checked without the grid's view of the subscription changing with it (George, cares-config Q5/Q6/Q8, 2026-11-27).
+
+#### Implementation
+
+The collector declares `CONFIG_SCHEMA` (`tap_plugin/qualys/schemas/qualys_run_configuration.schema.json`, form-safe) with `CONFIG_SCHEMA_VERSION = 1`; `OVERLAP_WITHIN_CONFIGURATION = False`, because two runs of one configuration read one subscription and the later writes nothing; `OVERLAP_ACROSS_CONFIGURATIONS = True`, because different configurations are different subscriptions, and two naming one subscription still serialize on its hold; and `SECRET_KINDS = {"qualys_api_credential": <the envelope schema>}`. Every setting is required:
+
+- `subscription`: an operator-chosen label naming the subscription, such as `acme-prod`. Qualys is a shared service, so many subscriptions answer on one API host, and the host alone cannot identify one. The label and the credential's canonical `api_host` together key the subscription node, encoded without ambiguity (`req-qualys-subscription-run`). Qualys never sees the label.
+- `scope`: the subscription's **standing scope**, a choice by `by`: `all` (everything the user can see), `asset_groups` with `asset_group_ids`, sent as Qualys's `ag_ids`, or `tags` with `tag_ids`, sent as `use_tags=1&tag_set_by=id&tag_include_selector=any&tag_set_include=<ids>` (a host matching any one of the tags). It is recorded on the subscription node and on every run, and a read made with it is a complete read of that scope (`req-qualys-detection-read`, `req-qualys-states`).
+- `sources`: `detections`, `knowledgebase`, `tags` and `host_assets`, each `true` or `false` (`req-qualys-sources`). Every source off is refused, because there is nothing to read.
+- `integrations`: `aws`, `true` or `false` (`req-qualys-aws`).
+- `networks`: `{"mode": "declared", "default": ..., "vpcs": {...}}`, or `{"mode": "none"}`, which writes no address or port fact and records `NETWORKS_UNDECLARED` (`req-qualys-host-network`).
+- `account`: `{"source": ...}`, where the run learns which account its credential reached: `gateway_token`, `powered_by` or `none` (`req-qualys-account-token`).
+
+The plugin seeds no default configuration: no subscription is a sensible default. Operators' configurations come from the boot profile's `configurations` section or core's configuration service, and a schedule targets a configuration, never the collector.
+
+Which account the credential reached (`req-tap-cares-runconfig-credential-6`): no Qualys response body names a subscription (the observation ledger's `subscription-identity`). The settings' `account.source` says where the run learns it (`req-qualys-account-token`). With `powered_by`, Qualys names it in the optional `X-Powered-By` response header, `Qualys:<POD_ID>:<SUB_UUID>:<USER_UUID>`, which Qualys Support enables per subscription (Qualys, "Tracking API usage by user"). The transport keeps that header from the first 200 it reads; after the reads, before any batch, the collector passes `powered_by:<POD_ID>:<SUB_UUID>` to core's `confirm_account`, which ends the run `misconfigured` when it differs from what the configuration's previous run recorded and stamps it on every batch. The user part is left out: another user of the same subscription is the same account. Without the header the run records `ACCOUNT_UNCONFIRMED` and reads on (ruled Q51b, 2026-11-28). The subscription key stays the operator's label, because neither source is guaranteed to answer, and what may not answer cannot be identity.
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| req-qualys-run-configuration-1 | Declared, Not Defaulted | Proposed | The collector's declaration passes core's `check_declaration`: configurable, schema version 1, both overlap answers, and one secret kind. | `test_the_declaration_is_what_registration_accepts`. |
+| req-qualys-run-configuration-2 | Every Setting Required | Proposed | Settings leaving out the subscription, the scope, any source, any integration, the networks or the account source are refused, and so are settings with any other field; nothing is filled in. | Q85c. |
+| req-qualys-run-configuration-3 | One Configuration, One Envelope | Proposed | A run reads the settings it was started with and the one envelope its `secret_ref` names; no other envelope is read. | |
+| req-qualys-run-configuration-4 | Refused Before Any Request | Proposed | A configuration with no `secret_ref`, an envelope not loaded, of another kind or failing its schema, and settings failing theirs each end the run as `NOT_CONFIGURED` before any request, naming no value; the self-test reports the same without reading anything remote. | |
+| req-qualys-run-configuration-5 | The Reported Account Is Confirmed | Proposed | For a `powered_by` configuration, with `X-Powered-By` present the run confirms `powered_by:<POD_ID>:<SUB_UUID>` before its first batch, and another subscription than the previous run's ends it misconfigured with nothing written; without the header, or with one of another shape (both UUIDs must be in canonical 8-4-4-4-12 hex form), it records `ACCOUNT_UNCONFIRMED` and reads on. | The header needs Qualys Support; a subscription without it is unconfirmed, and says so. |
+| req-qualys-run-configuration-6 | No Default Configuration | Proposed | The plugin ships no configuration seed; an example settings document validates against the schema. | |
+
+### The Account From A Gateway Token
+----
+RID: `req-qualys-account-token`
+
+Status: `In Development`
+
+Which Qualys account a credential reached, for a subscription whose `X-Powered-By` header is off. Turning the header on needs a ticket to Qualys Support for each subscription, and an operator may not ask for one, so without another source every run of such a subscription is `ACCOUNT_UNCONFIRMED`. Qualys's gateway login answers with a JSON Web Token, and Qualys's Connector 2.18 API notes say the identity service's tokens carry "tenant identity (`customerUuid`, `customerIntId`)". This requirement reads the customer from that token (ruled 2026-11-29, Q52, after George's Q133 through the regscale session). Whether a Reader user's token carries `customerUuid` is not yet observed: the observation ledger's `gateway-token-identity` settles it.
+
+#### Implementation
+
+The settings declare `account.source`, one of three, required, never inferred:
+
+- `gateway_token`: after the reads and before any batch, log in once at the envelope's `gateway_host` and confirm `gateway_token:<customerUuid>`.
+- `powered_by`: confirm `powered_by:<POD_ID>:<SUB_UUID>` from the header (`req-qualys-run-configuration-5`). No gateway login is sent.
+- `none`: confirm nothing and record `ACCOUNT_NOT_CHECKED`. No gateway login is sent.
+
+The source is the configuration's, not a precedence between the two: a subscription that turns its header on later must not change what its runs confirm. Each identity is prefixed by its source, so the two never compare as one, and changing a configuration's source makes its next run misconfigured against the identity the previous run recorded. Another source is another secret_ref, the same rule as another account.
+
+The login is the one request that leaves through a second session (`tap_plugin/qualys/client.py`, `_GatewaySession`), rooted at the declared gateway host. Qualys documents it as `POST <gateway>/auth`, `Content-Type: application/x-www-form-urlencoded`, with `username`, `password` and `token=true` (Qualys, "Authentication for Gateway URLs", CSAM "API Authentication", 2026). The session's `send` refuses before anything is sent: any other method, path, query or host; a body that is not exactly those three fields in that order with `token=true` and both halves present; any other content type; an `Authorization` header or a cookie; and the overrides the API session refuses (TLS verification, a client certificate, a proxy, following a redirect). `trust_env` is off and no cookie is kept. The API session's allowlist does not change: `/auth` on it is refused, and its two POSTs stay the only POSTs it sends (`req-qualys-transport-8`).
+
+The login is sent once a run, inside the collector's per-request ceiling, and never retried, because repeated failed logins can lock a Qualys user. A 2xx answer must be a bare compact JWT; its payload is decoded without verifying the signature. That is the same trust as the header: both arrive over the TLS connection to the declared host. What leaves the transport is the claim names and `customerUuid` when it is a UUID in canonical 8-4-4-4-12 hex form, lower-cased. A claim name is reported only when it is an identifier (a letter or underscore, then letters, digits, `_`, `.`, `:` or `-`), because a JSON key can hold any text; the others are counted, never shown. The token, and every other claim's value, is dropped there: never logged, kept, recorded or written to the grid. A token lasts four hours by Qualys's documentation, and a run never needs it after reading its customer.
+
+No customer is `ACCOUNT_UNCONFIRMED`, and the run reads on, as for a subscription with no header: a login answered with anything but 2xx (named by its status), one not answered (named by the error's type), an answer that is not a bare JWT, a payload that is not a JSON object, and a token with no `customerUuid` of that shape. The warning's data names the claims the token carried, and counts any name of another shape, never a value.
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| req-qualys-account-token-1 | One Guarded Login | Proposed | The gateway session sends only `POST /auth` to the declared gateway host, form-encoded, with exactly `username`, `password` and `token=true`; any other method, path, query, host, body, content type, `Authorization` header, cookie or override is refused unsent; the API session refuses `/auth`; a failed login is not sent again. | `test_qualys_client.py::TestGatewayLogin`. |
+| req-qualys-account-token-2 | The Token's Customer Is Confirmed | Proposed | For a `gateway_token` configuration the run confirms `gateway_token:<customerUuid>` before its first batch; another customer, or a `powered_by:` identity from before, ends it misconfigured with nothing written; the header is not consulted. | |
+| req-qualys-account-token-3 | The Source Is Declared | Proposed | Settings without `account.source`, or with a value outside the three, are refused; `powered_by` and `none` send no gateway login, and `none` records `ACCOUNT_NOT_CHECKED`. | Explicit over silent defaults (Q85c). |
+| req-qualys-account-token-4 | No Customer, Unconfirmed | Proposed | A login refused, redirected, failed or unanswered, an answer that is not a bare JWT, and a token without a `customerUuid` in canonical UUID form each record `ACCOUNT_UNCONFIRMED` and the run reads on; the warning names the claims and never a value, and no message, result or exception carries the token, a claim value or the login. | |
+| req-qualys-account-token-5 | Observed By Its Claim Names | Proposed | The observation command makes the login once, after its reads, saves no recording of it, and settles `gateway-token-identity` from the claim names: settled with `customerUuid`, contradicted without it, not reached when no token came back. | `test_qualys_observe.py`. |
 
 ### The Read-Only Transport
 ----
@@ -282,15 +352,16 @@ A tool for whoever tests against a real subscription. It reads a subscription th
 
 #### Implementation
 
-`tap_plugin/qualys/observe.py`, run as `python -m tap_plugin.qualys.observe --list` to see the envelopes and `--key <key>` to observe one. `--dry-run` prints the plan and sends nothing. It imports nothing from the grid, so it runs without Django. The order is:
+`tap_plugin/qualys/observe.py`, run as `python -m tap_plugin.qualys.observe --list` to see the envelopes and `--key <key>` to observe one. `--key` needs its scope declared, `--asset-group-ids`, `--tag-ids` or `--unscoped`, because an envelope no longer carries one and an undeclared scope must not read as everything the Reader user sees. `--dry-run` prints the plan and sends nothing. It imports nothing from the grid, so it runs without Django. The order is:
 
 1. the probe;
 2. one full detection page with every parameter of `req-qualys-detection-read`;
 3. the knowledge-base records for that page's QIDs, at most ten requests, no paging followed;
 4. two comparison reads two ledger entries need: the probe's host again, pinned by its id, without `host_metadata` (`cloud-resource-id-without-metadata`; a different host returned is not compared), and, only when the page holds an ignored or disabled detection, the same page from its first host id without `include_ignored` and `include_disabled` (`ignored-disabled-default`);
-5. the two DTDs, first by a client with no credential (`dtd-unauthenticated`), then with the credential only if that was refused (HTTP 401 or 403); any other failure leaves the DTD unread.
+5. the two DTDs, first by a client with no credential (`dtd-unauthenticated`), then with the credential only if that was refused (HTTP 401 or 403); any other failure leaves the DTD unread;
+6. the gateway login, once (`gateway-token-identity`, `req-qualys-account-token`). It is the one exchange the command does not save, because its answer is a live token: only its outcome and the token's claim names are kept.
 
-Every request goes through `ReadOnlyClient` and its allowlist, each bounded by the collector's per-request ceiling. A read that fails is reported as a step outcome, and the reads after it still run, except that a failed probe skips the reads that depend on it.
+Every read goes through `ReadOnlyClient` and its allowlist, and the gateway login through its own guarded session, each bounded by the collector's per-request ceiling. A read that fails is reported as a step outcome, and the reads after it still run, except that a failed probe skips the reads that depend on it.
 
 A response is saved as one file with its status, the response headers minus any `Set-Cookie`, the names (never the values) of the request headers, and the body. A response whose body the transport refused to read (past the size ceiling, or a broken stream) is still saved, with its status and headers, an empty body and the reason. The file is a JSON header line, a blank line, then the body exactly as received. The files go under `~/.local/state/qualys-observe/<key>/<UTC time>/`, or under `--out`, refused when the directory is inside a repository or any directory below the checked base is a symbolic link, and refused when the base or key directory is writable by group or others, or the key directory belongs to another user. Each directory below the base is opened relative to the one above it without following a link, and every file is written through a handle held on the run directory, so renaming or replacing a directory on the path after its check cannot redirect a recording. Directories the command creates are owner-only (0700); an existing one keeps its mode and files owner-only (0600), never overwriting; a second observation of the same key in the same second gets its own directory, suffixed `-2`, `-3` and so on. The report prints shapes, counts and statuses, never a body, credential, host name, address or account id. It exits 0 when the probe was read, 1 when it was not, and 2 when it could not start.
 
@@ -309,6 +380,7 @@ The open-assumptions ledger is `tap_plugin/qualys/observe_assumptions.json`, wit
 | `eos-warning-shape` | The shape of an end-of-support warning |
 | `package-table-variants` | Which package-table header variants appear in result text |
 | `cloud-provider-tags-shape` | The shape of `CLOUD_PROVIDER_TAGS`, which the DTD names but does not declare |
+| `gateway-token-identity` | Whether a Reader user's gateway token carries `customerUuid` (`req-qualys-account-token`) |
 
 Each entry states the question, the assumption the plugin works under today, and which response settles it. The report gives every entry one outcome: settled (a recording agrees with the assumption), contradicted (one disagrees) or not reached (nothing recorded could decide it). A contradicted entry is a spec change to make, citing the recording. A check that itself fails is reported as not reached, never hiding the others.
 
@@ -370,7 +442,7 @@ What one run asks Qualys for, and how a run knows where the last one stopped.
 
 #### Implementation
 
-Every detection read sends `action=list`, `status=New,Active,Re-Opened,Fixed`, `show_results=1`, `show_reopened_info=1`, `include_ignored=1`, `include_disabled=1`, `show_asset_id=1`, `host_metadata=ec2`, `show_cloud_tags=1`, `show_qds=1` and `show_qds_factors=1` (without it Qualys returns no `QDS_FACTORS`, so `qds_factors` would always be null on a live read; unified-systems-com/qualys-tap#50), plus the envelope's scope filter when set. It pages by the next-page URL Qualys returns (`truncation_limit=1000`, documented default).
+Every detection read sends `action=list`, `status=New,Active,Re-Opened,Fixed`, `show_results=1`, `show_reopened_info=1`, `include_ignored=1`, `include_disabled=1`, `show_asset_id=1`, `host_metadata=ec2`, `show_cloud_tags=1`, `show_qds=1` and `show_qds_factors=1` (without it Qualys returns no `QDS_FACTORS`, so `qds_factors` would always be null on a live read; unified-systems-com/qualys-tap#50), plus the run configuration's scope filter unless it is `all`. It pages by the next-page URL Qualys returns (`truncation_limit=1000`, documented default).
 
 The first run for a subscription is **complete**: no time filter, and no filter beyond the standing scope. A later run is a **window** read: `vm_processed_after` set to the previous successful run's watermark, minus a fixed overlap of one hour so a detection processed during the last read is not missed. The watermark is the start time of a run whose every page was read and validated, and it is stored on the subscription node. A run that failed, stopped early, ended on a next-page URL it did not follow (`TRUNCATED`), holds pages that are not one unbroken next-page chain (`TRUNCATED`: a page other than the last with no link, or a following page whose first host is below the link's `id_min` or not above the linking page's last host; `unified-systems-com/qualys-tap#19`), hit a size or time ceiling, recorded any detection page in `scopes_not_read`, or read any page only partly (an unkeyable detection, `req-qualys-detection-5`) does not advance it. A complete read is repeated on a fixed interval (default 7 days, a constant in v0) so host withdrawal (`req-qualys-states`) can be judged. `detection_updated_since` is not used until the ledger settles it.
 
@@ -403,7 +475,7 @@ The record of which subscription was read and what each collection did.
 
 #### Implementation
 
-- `qualys_subscription` (`qualys.area: run`): one per envelope, keyed by `subscription_key`: the compact JSON array `[canonical api_host, subscription label]`, never a delimiter join, so no two (host, label) pairs encode alike. It carries the watermark, the standing scope, the time of the last complete read and the API versions last used.
+- `qualys_subscription` (`qualys.area: run`): one per subscription label and API host, keyed by `subscription_key`: the compact JSON array `[canonical api_host, subscription label]`, never a delimiter join, so no two (host, label) pairs encode alike. It carries the watermark, the standing scope, the time of the last complete read and the API versions last used.
 - `qualys_scan_run` (`qualys.area: run`): one per collection, keyed `(subscription_key, run_id)` with a `run_id` the collector mints once per run, so every edge a run's batch writes resolves to one run node. It carries:
   - `source` (`api` or `file`);
   - the probe results;
@@ -429,7 +501,7 @@ The record of which subscription was read and what each collection did.
 
 | ACID | Title | Status | Description | Notes |
 | --- | --- | --- | --- | --- |
-| req-qualys-subscription-run-1 | One Subscription Per Envelope | Proposed | The subscription key is the JSON array of the canonical API host and the label; two labels on one host are two subscriptions, and a test shows that pairs whose concatenations match (`("a.b", "c")` and `("a", "b.c")`) give different keys. | |
+| req-qualys-subscription-run-1 | One Subscription Per Label And Host | Proposed | The subscription key is the JSON array of the canonical API host and the label; two labels on one host are two subscriptions, and a test shows that pairs whose concatenations match (`("a.b", "c")` and `("a", "b.c")`) give different keys. | |
 | req-qualys-subscription-run-2 | Run Records Its Source | Proposed | Every run records `source` as `api` or `file`, with the export manifest's time for a file. | |
 | req-qualys-subscription-run-3 | Warnings Defined Once | Proposed | Every warning code a run can record is in the table above; a test fails on an unlisted code. | |
 
@@ -663,7 +735,7 @@ When nobody running the collector has API access, someone who does runs `tools/q
 3. Reduces any DTDs the archive carries and compares them with the extract (`req-qualys-drift-ci-4`).
 4. Feeds the `hld-*.xml` pages and `kb-*.xml` files, in order, through the same contract check, parsers and resolution rules as a live read, and submits the same GRIFT batch. Version 3 of the script asks again, by id, for the QIDs a cut-short knowledge-base batch left out, rather than following Qualys's link, and saves each further page as `kb-<batch>-NN.xml` (`unified-systems-com/qualys-tap#16`). The loader requires each batch's pages to be numbered from 1 without a gap, and refuses a continuation page in a version 2 archive. Only a link on a batch's last page makes the knowledge base incomplete, so the QIDs that batch did not return are unobserved, not absent.
 
-The subscription key is the archive's API host and the `--subscription` label. An operator who later runs live reads uses the same label in the envelope, so the two line up. The run's read time is the earliest `RESPONSE/DATETIME` Qualys stamped on the archive's detection pages, read from the data rather than the manifest. A read time later than the moment of loading is refused. The run records `source: file`, that read time, the manifest's `created_at` as reported, and the archive's SHA-256.
+The subscription key is the archive's API host and the `--subscription` label. An operator who later runs live reads uses the same label in the run configuration's `subscription`, so the two line up. The run's read time is the earliest `RESPONSE/DATETIME` Qualys stamped on the archive's detection pages, read from the data rather than the manifest. A read time later than the moment of loading is refused. The run records `source: file`, that read time, the manifest's `created_at` as reported, and the archive's SHA-256.
 
 **Trust.** An archive is not authenticated, and v0 does not try to authenticate it: loading one is an operator act, and the operator who loads it vouches for where it came from, as with any other data an operator brings onto the grid (ruled 2026-11-20, Q12c). What the loader does guarantee is that a malformed or hostile archive cannot escape its limits (step 1), that its contents pass the same contract check as a live read, and that the run names exactly which archive was loaded, by SHA-256, so its effects can be traced and undone.
 
@@ -775,7 +847,7 @@ Where each machine is reachable, on the shared vocabulary, so a scanner's addres
 
 `tap_plugin/qualys/shared_host.py`, for the same shared hosts as `req-qualys-installed-software`.
 
-- **The network is declared, never guessed.** An address is keyed `(tap.computing.network_name, address)`, and 10.0.0.5 in two VPCs is two addresses. The envelope's optional `networks` names them, following tenable's `network_name` (`req-tenable-connection-10`): a required `default`, plus an optional `vpcs` map from EC2 VPC id to name. A public address is always on `Internet`. A private address takes its host's VPC name from the map (Qualys reports `vpcId` per EC2 host), falling back to the default. Without `networks` no address or port is written, and the run counts `networks_undeclared`: a guessed network would merge overlapping private addresses.
+- **The network is declared, never guessed.** An address is keyed `(tap.computing.network_name, address)`, and 10.0.0.5 in two VPCs is two addresses. The run configuration's `networks` names them, following tenable's `network_name` (`req-tenable-connection-10`): `mode: declared` with a required `default`, plus an optional `vpcs` map from EC2 VPC id to name, or `mode: none`. A public address is always on `Internet`. A private address takes its host's VPC name from the map (Qualys reports `vpcId` per EC2 host), falling back to the default. With `mode: none` no address or port is written, and the run counts `networks_undeclared`: a guessed network would merge overlapping private addresses.
 - **Addresses.** Each address an interface reports becomes `computing_core__ip_address`, with key fields only, created where absent, never rewritten. `USES_IP_ADDRESS__computing_core` runs from the interface to it. IPv4-mapped IPv6 is written as IPv4. Loopback, wildcard and link-local addresses are host-scoped (`req-computing-core-ip-4`) and are not written.
 - **Open ports.** Qualys reports a host's open ports with no address of their own. Each `(transport, port)` with transport tcp, udp or sctp and a number from 1 to 65535 becomes `computing_core__port`, keyed `(network, host address, transport, port number)`. The host address is the one Qualys reports for the host (`IP`). The port is created where absent, with `AVAILABLE_AT_IP_ADDRESS__computing_core` to that address (computing-core `req-computing-core-ports-6`). The edge claims only that the port is reachable there, not which interface or program serves it.
 
@@ -826,7 +898,7 @@ RID: `req-qualys-aws`
 
 Status: `In Development`
 
-Qualys's host detection reports what AWS's instance metadata says about each EC2 host it tracks. With the envelope's `integrations.aws` set true and `aws_core` installed, a run mints the aws_core records that metadata names, so the AWS side of the grid fills in from Qualys where aws_core has not read it yet (George, 2026-11-23, Q38; this reverses Q2a for the opt-in setting only). It is off by default, and inert without aws_core, which the run records as `AWS_CORE_ABSENT`.
+Qualys's host detection reports what AWS's instance metadata says about each EC2 host it tracks. With the run configuration's `integrations.aws` set true and `aws_core` installed, a run mints the aws_core records that metadata names, so the AWS side of the grid fills in from Qualys where aws_core has not read it yet (George, 2026-11-23, Q38; this reverses Q2a for the opt-in setting only). It is declared on or off in every configuration, and inert without aws_core, which the run records as `AWS_CORE_ABSENT`.
 
 #### Implementation
 
@@ -899,7 +971,7 @@ Every asset tag of the subscription on the grid, kept current as tags are rename
 
 #### Implementation
 
-When the envelope leaves `tags` on (`req-qualys-sources`), a live run ends with the tag search, `POST /qps/rest/2.0/search/am/tag` (`req-qualys-transport-8`). It asks for 100 tags a page, Qualys's documented default, and pages by tag id: each next page starts at the last id seen. Qualys does not document whether `startFromId` includes the id it names, so a tag already read is skipped and either reading gives every tag once. The list is **complete** only when a page says `hasMoreRecords` false. It is incomplete, with a `TRUNCATED` warning, when a page does not say, when a page that says more follow moves nothing forward, or when a page returns an unread tag below its start id, because the walk assumes id order and that tag means it may have skipped one. It is also incomplete when a page is not read (listed on the run as `tag page <n>`, `not read: <type>`), when the run's ceiling or the page ceiling stops it, and when a tag has no usable id. A response that is not `SUCCESS` is a page not read; only a code of the documented shape is named. A failed tag read never changes the detection read, its watermark or its withdrawals, and the collector records `TAGS_INCOMPLETE`.
+When the run configuration has `tags` on (`req-qualys-sources`), a live run ends with the tag search, `POST /qps/rest/2.0/search/am/tag` (`req-qualys-transport-8`). It asks for 100 tags a page, Qualys's documented default, and pages by tag id: each next page starts at the last id seen. Qualys does not document whether `startFromId` includes the id it names, so a tag already read is skipped and either reading gives every tag once. The list is **complete** only when a page says `hasMoreRecords` false. It is incomplete, with a `TRUNCATED` warning, when a page does not say, when a page that says more follow moves nothing forward, or when a page returns an unread tag below its start id, because the walk assumes id order and that tag means it may have skipped one. It is also incomplete when a page is not read (listed on the run as `tag page <n>`, `not read: <type>`), when the run's ceiling or the page ceiling stops it, and when a tag has no usable id. A response that is not `SUCCESS` is a page not read; only a code of the documented shape is named. A failed tag read never changes the detection read, its watermark or its withdrawals, and the collector records `TAGS_INCOMPLETE`.
 
 Each tag is a `qualys__qualys_tag` node keyed by subscription and tag id, never by name, so a rename is the node's history. It holds Qualys's values as returned: `name`, `color`, `rule_type`, `rule_text`, `criticality_score`, `description`, `created_datetime`, `modified_datetime`, `parent_tag_id` and `child_tag_ids`. A field the response did not carry is null; a children list not returned is null, never "no children". Its dimension is `qualys.area: tagging`, and its event time is `Moment(created_datetime, created)`: when Qualys records the tag was made. `modified` is a last change, not an end, and stays a typed field.
 
@@ -922,22 +994,22 @@ RID: `req-qualys-sources`
 
 Status: `In Development`
 
-Qualys is many services stacked on one another, and a subscription may want some of what this plugin reads and not the rest. The envelope's `sources` switches each kind of Qualys data on or off (asked 2026-11-23). All three are on by default, so an envelope that says nothing reads everything.
+Qualys is many services stacked on one another, and a subscription may want some of what this plugin reads and not the rest. The run configuration's `sources` switches each kind of Qualys data on or off (asked 2026-11-23). Every source is declared, on or off: nothing is inferred from absence (explicit over silent defaults, ruled Q85c), so a settings document that leaves one out is refused.
 
 #### Implementation
 
 - `detections`: the host detection walk, and with it the hosts, the detections, and everything derived from them (neutral findings, package links, EC2 links). Off, the run reads the probe only, because the probe is how the credential is checked; the run is `narrower`, so it withdraws no host and the watermark stays.
 - `knowledgebase`: the knowledge-base read for the QIDs the detections name. Off, no QID is asked, so a QID the grid does not hold is written as a stub whose `kb_returned` is null (unobserved), and the neutral rules treat its CVE list as unknown, so no finding on that host is moved to resolved.
 - `tags`: the tag search (`req-qualys-tags`). Off, no POST is sent and no tag is read or changed.
-- `host_assets`: the host asset search (`req-qualys-host-assets`). **Off by default**, unlike the other three, because it needs the Asset Management permission "Read Asset" as well as API Access. Off, a host keeps the inventory an earlier read gave it.
+- `host_assets`: the host asset search (`req-qualys-host-assets`). Turn it on only where the user has the Asset Management permission "Read Asset" as well as API Access. Off, a host keeps the inventory an earlier read gave it.
 
-A source switched off is listed on every run in `scopes_not_read` as `{scope: <source>, reason: switched off}`, never as an empty answer, and the run's summary names it. An envelope with every source off is refused before any request.
+A source switched off is listed on every run in `scopes_not_read` as `{scope: <source>, reason: switched off}`, never as an empty answer, and the run's summary names it. Settings with every source off are refused before any request.
 
 #### Acceptance Criteria
 
 | ACID | Title | Status | Description | Notes |
 | --- | --- | :---: | --- | --- |
-| req-qualys-sources-1 | On By Default, Recorded When Off | Proposed | An envelope without `sources` reads all three; a source set false sends none of its requests and is listed on the run as switched off; every source off is refused. | `test_qualys_tags.py::TestSourceSwitches`. |
+| req-qualys-sources-1 | Declared, Recorded When Off | Proposed | Settings that leave a source out are refused; a source set false sends none of its requests and is listed on the run as switched off; every source off is refused. | `test_qualys_tags.py::TestSourceSwitches`. |
 | req-qualys-sources-2 | Detections Off Changes No Host | Proposed | With detections off the run sends only the probe to host detection and none to the knowledge base, is `narrower`, leaves the watermark, and withdraws no host. | `TestSourceSwitches.test_detections_off_reads_the_probe_only_and_changes_no_host`. |
 | req-qualys-sources-3 | Knowledge Base Off Leaves QIDs Unobserved | Proposed | With the knowledge base off no knowledge-base request is sent and a new QID's `kb_returned` is null. | `TestSourceSwitches.test_knowledgebase_off_leaves_new_qids_unobserved`. |
 

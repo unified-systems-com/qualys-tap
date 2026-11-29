@@ -675,10 +675,15 @@ def main(argv: list[str] | None = None, *, out: TextIO = sys.stdout, adapter: HT
     parser.add_argument("--dry-run", action="store_true", help="print the reads in order; sends nothing")
     parser.add_argument("--out", type=Path, default=DEFAULT_BASE, help="private directory for recordings (outside any repository)")
     parser.add_argument("--secrets-root", type=Path, default=None, help="the secrets root; defaults as for any host tool")
+    # The scope is declared every time: an envelope no longer carries one, and reading unscoped because no flag was
+    # given would record everything the Reader user sees.
     narrow = parser.add_mutually_exclusive_group()
     narrow.add_argument("--asset-group-ids", type=_ids, default=None, help="comma-separated asset group ids to scope the reads to")
     narrow.add_argument("--tag-ids", type=_ids, default=None, help="comma-separated tag ids to scope the reads to")
+    narrow.add_argument("--unscoped", action="store_true", help="read everything the Reader user sees, with no asset-group or tag filter")
     args = parser.parse_args(argv)
+    if args.key and not (args.asset_group_ids or args.tag_ids or args.unscoped):
+        parser.error("--key needs its scope declared: --asset-group-ids, --tag-ids or --unscoped")
     standing_scope = {"asset_group_ids": args.asset_group_ids} if args.asset_group_ids else {"tag_ids": args.tag_ids} if args.tag_ids else {}
 
     usable, refused = discover(secrets_root.for_host_tool(args.secrets_root))

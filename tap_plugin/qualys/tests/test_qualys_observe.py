@@ -144,7 +144,9 @@ def secrets(tmp_path: Path) -> Path:
 
 def _run(secrets: Path, out_dir: Path, router: Router, *extra: str) -> tuple[int, str]:
     out = io.StringIO()
-    code = observe.main(["--key", "acme", "--secrets-root", str(secrets), "--out", str(out_dir), *extra], out=out, adapter=router)
+    scoped = any(flag in extra for flag in ("--asset-group-ids", "--tag-ids", "--unscoped"))
+    args = ["--key", "acme", "--secrets-root", str(secrets), "--out", str(out_dir), *extra, *(() if scoped else ("--unscoped",))]
+    code = observe.main(args, out=out, adapter=router)
     return code, out.getvalue()
 
 
@@ -486,8 +488,17 @@ class TestNothingSent:
 
     def test_unknown_key(self, secrets: Path, tmp_path: Path, no_client: None) -> None:
         out = io.StringIO()
-        assert observe.main(["--key", "nope", "--secrets-root", str(secrets)], out=out) == 2
+        assert observe.main(["--key", "nope", "--secrets-root", str(secrets), "--unscoped"], out=out) == 2
         assert "no usable envelope" in out.getvalue()
+
+    def test_a_key_without_a_declared_scope_is_refused_before_anything_is_sent(self, secrets: Path, no_client: None) -> None:
+        with pytest.raises(SystemExit) as exc:
+            observe.main(["--key", "acme", "--secrets-root", str(secrets)], out=io.StringIO())
+        assert exc.value.code == 2
+
+    def test_a_declared_scope_reaches_the_reads(self, secrets: Path, tmp_path: Path) -> None:
+        code, text = _run(secrets, tmp_path / "rec", Router(), "--tag-ids", "7,3", "--dry-run")
+        assert code == 0 and "tag_ids" in text
 
 
 class TestClientObserver:

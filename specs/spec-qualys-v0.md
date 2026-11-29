@@ -352,7 +352,7 @@ A tool for whoever tests against a real subscription. It reads a subscription th
 
 #### Implementation
 
-`tap_plugin/qualys/observe.py`, run as `python -m tap_plugin.qualys.observe --list` to see the envelopes and `--key <key>` to observe one. `--dry-run` prints the plan and sends nothing. It imports nothing from the grid, so it runs without Django. The order is:
+`tap_plugin/qualys/observe.py`, run as `python -m tap_plugin.qualys.observe --list` to see the envelopes and `--key <key>` to observe one. `--key` needs its scope declared, `--asset-group-ids`, `--tag-ids` or `--unscoped`, because an envelope no longer carries one and an undeclared scope must not read as everything the Reader user sees. `--dry-run` prints the plan and sends nothing. It imports nothing from the grid, so it runs without Django. The order is:
 
 1. the probe;
 2. one full detection page with every parameter of `req-qualys-detection-read`;

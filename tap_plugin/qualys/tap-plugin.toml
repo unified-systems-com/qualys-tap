@@ -1,5 +1,5 @@
 manifest_version = "0"
-plugin_version = "0.14.0" # x-release-please-version
+plugin_version = "0.15.0" # x-release-please-version
 requires_tap = ">=0.6.1"  # 0001_baseline depends on tap_grid 0001_baseline (core v0.6.0: the migration reset), the collector declares a run configuration (tap#308), and 0.6.1 scopes the FIPS opt-out gate to core (tap#1414), the release CI runs on
 slug = "qualys"
 name = "Qualys TAP"

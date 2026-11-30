@@ -684,7 +684,7 @@ Edges:
 - `CARRIES_COMPLIANCE_FINDING__compliance_core`, to the neutral finding from its carrier: the `computing_core` package when parsers resolved exactly one package across the detections naming the CVE on that host (`req-qualys-package-link`), otherwise the Qualys host, including when they resolved several (ruled 2026-11-20, Q7b; several packages carry no single answer, so none is chosen). The EC2 instance is reached through the host's link. Each run sends one edge-authority claim per neutral finding it writes, so a carrier that changes leaves exactly one edge.
 - `CONCERNS_COMPLIANCE_VULNERABILITY__compliance_core`, from the neutral finding to the vulnerability record. The packages parser gives the required version, which is carried as `fixed_versions` when a parser is sure of it, and is otherwise absent.
 
-**The vulnerability record.** For each CVE id a QID names, the record is created with that id when the grid holds none, and nothing is invented. When the record has no CVSS score, the QID's is written: the v3 base score before the v2, with its vector and version, and `cvss_source` "Qualys knowledge base". Nothing else on a held record changes. A CVE id over the record's 128 characters gets no record, edge or neutral finding.
+**The vulnerability record.** For each CVE id a QID names, the record is created with that id when the grid holds none, and nothing is invented. When the record has no CVSS score, the QID's is written: the v3 base score before the v2, with its vector and version, and `cvss_source` "Qualys knowledge base". That string is a contract (`req-qualys-neutral-7`). Nothing else on a held record changes. A CVE id over the record's 128 characters gets no record, edge or neutral finding.
 
 #### Acceptance Criteria
 
@@ -696,6 +696,7 @@ Edges:
 | req-qualys-neutral-4 | An Absent Record Is Created | Proposed | A vulnerability record the grid does not hold is created with the CVE's exact id; an id over 128 characters gets none. | |
 | req-qualys-neutral-5 | Qualys's Score Fills, Never Replaces | Proposed | The QID's CVSS v3 base score, else its v2, is written to a record with no score, leaving its other fields as they were; a scored record is not written. | |
 | req-qualys-neutral-6 | No Qualys Dimension | Proposed | The neutral finding carries no `qualys.*` dimension. | |
+| req-qualys-neutral-7 | The CVSS Source Is A Contract | Proposed | Every score Qualys writes to a vulnerability record carries `cvss_source` exactly `Qualys knowledge base`, and no other value; a record Qualys does not score is not given that value. Other plugins key on the exact string to tell Qualys's scores from other sources' (vuln_mosaic, from 2026-11-29), so it changes only by a spec change and a breaking release that names it. The code marks the constant load-bearing, and a test pins the literal. | George, 2026-11-29: "since that's becoming an affordance surface … formalize that as a requirement". |
 
 ### Result Parsers
 ----

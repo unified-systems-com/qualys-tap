@@ -24,6 +24,11 @@ CONCERNS = "CONCERNS_COMPLIANCE_VULNERABILITY__compliance_core"
 DETAILS = "DETAILS_COMPLIANCE_FINDING__qualys"
 ABOUT_VULNERABILITY = "ABOUT_VULNERABILITY__qualys"
 FOUND_IN_PACKAGE = "FOUND_IN_PACKAGE__qualys"
+# LOAD-BEARING (req-qualys-neutral-7): other plugins key on this exact string. From 2026-11-29 vuln_mosaic
+# keys its updates on it, telling the vulnerability-record scores Qualys wrote by matching cvss_source. Changing a
+# character here (case, spacing, wording) silently breaks every consumer, and records already on the grid
+# keep the old value. Change it only through a spec change and a breaking release that tells each consumer;
+# test_qualys_neutral.py pins the literal so an edit here fails a test first.
 CVSS_SOURCE = "Qualys knowledge base"
 
 MAX_VULN_ID = 128

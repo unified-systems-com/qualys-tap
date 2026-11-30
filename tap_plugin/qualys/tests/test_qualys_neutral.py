@@ -230,6 +230,19 @@ class TestReviewRound1:
 
 
 class TestVulnerabilityRecord:
+    @pytest.mark.spec("req-qualys-neutral-7")
+    def test_the_cvss_source_is_the_pinned_literal(self) -> None:
+        # Written out, not read from neutral.CVSS_SOURCE: other plugins key on these exact bytes, so an edit to
+        # the constant must fail here before it ships (req-qualys-neutral-7).
+        assert neutral.CVSS_SOURCE == "Qualys knowledge base"
+        (record,) = _of(decompose(_run(), _pages(), _kb(_vuln("6666666", "CVE-1", v3=None, v2="5.0")), FakeGrid()), neutral.VULNERABILITY_TYPE)
+        assert record["node"]["cvss_source"] == "Qualys knowledge base"
+
+    @pytest.mark.spec("req-qualys-neutral-7")
+    def test_an_unscored_record_carries_no_cvss_source(self) -> None:
+        (record,) = _of(decompose(_run(), _pages(), _kb(_vuln("6666666", "CVE-1", v3=None, v2=None)), FakeGrid()), neutral.VULNERABILITY_TYPE)
+        assert "cvss_source" not in record["node"] and "cvss_score" not in record["node"]
+
     def test_absent_record_created_with_the_exact_id_and_score(self) -> None:
         result = decompose(_run(), _pages(), _kb(_vuln("6666666", "CVE-2024-40780", v3="8.8", v2="6.8")), FakeGrid())
         (record,) = _of(result, neutral.VULNERABILITY_TYPE)

@@ -168,10 +168,18 @@
         "aws": {
           "description": "Mint aws_core nodes and edges (the EC2 instance with its AWS tags, its VPC, subnet and security groups, and the account, region and account-region) from what Qualys reports, only where aws_core holds none; never rewrites a node aws_core holds. Qualys reports no network-interface or availability-zone id, so neither is minted. Inert without aws_core installed, which the run records as AWS_CORE_ABSENT.",
           "type": "boolean"
+        },
+        "aws_network_owner": {
+          "description": "Who owns the VPCs, subnets and security groups the AWS integration mints (req-qualys-aws-4). instance_account: the operator declares that none is shared into these accounts through AWS RAM, so each is stamped with its instance's aws.account and drawn under that account-region with HOSTS_VPC, HOSTS_SUBNET and HOSTS_SECURITY_GROUP, and an interface with its instance's account. unknown: Qualys names only the instance's account, so they carry the region alone, as before. Declared every time, because a shared VPC placed under the wrong account would read as that account's and could be nominated for retirement.",
+          "enum": [
+            "instance_account",
+            "unknown"
+          ]
         }
       },
       "required": [
-        "aws"
+        "aws",
+        "aws_network_owner"
       ]
     },
     "networks": {

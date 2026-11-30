@@ -42,6 +42,7 @@ from tap_plugin.qualys.credential import (
     subscription_from_settings,
     credential_schema,
     settings_1_to_2,
+    settings_2_to_3,
 )
 from tap_plugin.qualys.decompose import Run, decompose, documents
 from tap_plugin.qualys.read_kind import NARROWER
@@ -101,9 +102,10 @@ class QualysCollector(CollectorBase):
 
     # The run configuration (req-qualys-run-configuration, req-tap-cares-runconfig-schema-1).
     CONFIG_SCHEMA: ClassVar[dict[str, Any]] = settings_schema()
-    # Version 2 added the scope filters (req-qualys-scope-filters); its step refuses rather than fill them in.
-    CONFIG_SCHEMA_VERSION: ClassVar[int] = 2
-    CONFIG_MIGRATIONS: ClassVar[dict[int, Any]] = {2: settings_1_to_2}
+    # Version 2 added the scope filters (req-qualys-scope-filters), version 3 the AWS network owner (req-qualys-aws-4);
+    # each step refuses rather than fill a setting in.
+    CONFIG_SCHEMA_VERSION: ClassVar[int] = 3
+    CONFIG_MIGRATIONS: ClassVar[dict[int, Any]] = {2: settings_1_to_2, 3: settings_2_to_3}
     # Two runs of one configuration read the same subscription: they serialize on hold_subscription and the
     # later one writes nothing, so a second concurrent run only spends reads.
     OVERLAP_WITHIN_CONFIGURATION: ClassVar[bool] = False
@@ -236,6 +238,7 @@ class QualysCollector(CollectorBase):
             tags_not_read=got.tags.not_read if got.tags is not None else [],
             switched_off=got.switched_off,
             aws=subscription.integrations["aws"],
+            aws_network_owner=subscription.aws_network_owner,
             networks=subscription.networks,
             host_assets=got.host_assets.assets if got.host_assets is not None else None,
             host_assets_not_read=got.host_assets.not_read if got.host_assets is not None else [],

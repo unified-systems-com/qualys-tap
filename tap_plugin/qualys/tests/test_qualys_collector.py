@@ -600,7 +600,7 @@ def test_the_declaration_is_what_registration_accepts() -> None:
     from tap_cares.run_configuration import check_declaration
 
     declaration = check_declaration(QualysCollector)
-    assert declaration.configurable and declaration.schema_version == 2
+    assert declaration.configurable and declaration.schema_version == 3
     assert declaration.overlap_within_configuration is False and declaration.overlap_across_configurations is True
     assert set(declaration.secret_kinds) == {"qualys_api_credential"}
 

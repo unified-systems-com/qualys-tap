@@ -173,6 +173,8 @@ class Run:
     host_assets_not_read: list[dict[str, str]] = field(default_factory=list)
     #: Whether the envelope turned the AWS integration on (req-qualys-aws): mint absent aws_core nodes.
     aws: bool = False
+    #: Who owns the network the AWS integration mints (req-qualys-aws-4); a file load mints no AWS node.
+    aws_network_owner: str = "unknown"
     #: The envelope's declared networks (req-qualys-host-network): ``{"default": name, "vpcs": {vpc id: name}}`` or None.
     networks: dict[str, Any] | None = None
     #: The sources the envelope switched off (req-qualys-sources), each listed on the run as not read.
@@ -669,7 +671,7 @@ def decompose(run: Run, pages: list[DetectionPage], kb_pages: list[KnowledgeBase
             result.count(name, n)
     minted: set[str] | None = None
     if run.aws:
-        aws = aws_mint.mint((h for page in pages for h in page.hosts), grid, run.host_assets or {})
+        aws = aws_mint.mint((h for page in pages for h in page.hosts), grid, run.host_assets or {}, network_owner=run.aws_network_owner)
         if not aws.absent:
             # Shared records: written before the hosts whose EC2 link names an instance by key.
             result.nodes.extend(aws.nodes)

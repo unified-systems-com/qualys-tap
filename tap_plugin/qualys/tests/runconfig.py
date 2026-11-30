@@ -41,7 +41,7 @@ def split(legacy: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         "subscription": legacy.get("subscription", "acme-prod"),
         "scope": by,
         "sources": {**_SOURCES, **(legacy.get("sources") or {})},
-        "integrations": {"aws": False, **(legacy.get("integrations") or {})},
+        "integrations": {"aws": False, "aws_network_owner": "unknown", **(legacy.get("integrations") or {})},
         "networks": {"mode": "declared", **networks} if networks else {"mode": "none"},
         "account": {"source": legacy.get("account_source", "powered_by")},
     }

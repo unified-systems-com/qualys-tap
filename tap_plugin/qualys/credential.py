@@ -33,6 +33,8 @@ SETTINGS_SCHEMA_PATH = Path(__file__).resolve().parent / "schemas" / "qualys_run
 SOURCES = ("detections", "knowledgebase", "tags", "host_assets")
 #: What a run may write beyond Qualys's own types, each declared on or off in the settings (req-qualys-aws).
 INTEGRATIONS = ("aws",)
+#: Who owns the network the AWS integration mints, declared in the settings (req-qualys-aws-4).
+NETWORK_OWNERS = ("instance_account", "unknown")
 #: How a run may confirm which account its credential reached, declared in the settings (req-qualys-account-token).
 ACCOUNT_SOURCES = ("gateway_token", "powered_by", "none")
 #: The settings' scope choice -> the standing-scope kind it fills ("all" fills none).
@@ -87,6 +89,8 @@ class Subscription:
     _networks: tuple[str, tuple[tuple[str, str], ...]] | None
     #: How a run confirms which account the credential reached (req-qualys-account-token): one of ACCOUNT_SOURCES.
     account_source: str
+    #: Who owns the VPCs, subnets and security groups the AWS integration mints (req-qualys-aws-4): one of NETWORK_OWNERS.
+    aws_network_owner: str
 
     @property
     def standing_scope(self) -> dict[str, Any]:
@@ -194,6 +198,21 @@ def settings_1_to_2(settings: dict[str, Any]) -> dict[str, Any]:
     return settings
 
 
+def settings_2_to_3(settings: dict[str, Any]) -> dict[str, Any]:
+    """The run-configuration step from schema version 2 to 3 (req-qualys-aws-4): pure, never filling in.
+
+    Version 3 requires ``integrations.aws_network_owner``. Settings that already declare it pass through; settings
+    that do not are refused, naming it, because whether these accounts' network is shared is the operator's to say.
+    """
+    integrations = settings.get("integrations")
+    if isinstance(integrations, Mapping) and "aws_network_owner" not in integrations:
+        raise ValueError(
+            "integrations must declare aws_network_owner (instance_account or unknown); edit the configuration "
+            "to declare it (unknown writes what an earlier version wrote)"
+        )
+    return settings
+
+
 def subscription_from_settings(settings: Mapping[str, Any], api_host: str) -> Subscription:
     """Validate one run configuration's settings and key them against the credential's API host.
 
@@ -240,6 +259,7 @@ def subscription_from_settings(settings: Mapping[str, Any], api_host: str) -> Su
         _integrations=tuple((name, bool(data["integrations"][name])) for name in INTEGRATIONS),
         _networks=(networks["default"], tuple(sorted((networks.get("vpcs") or {}).items()))) if networks["mode"] == "declared" else None,
         account_source=data["account"]["source"],
+        aws_network_owner=data["integrations"]["aws_network_owner"],
     )
 
 

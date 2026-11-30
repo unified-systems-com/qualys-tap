@@ -14,9 +14,17 @@ a value of the wrong shape, or one that names more than one id where one is expe
 Edges are aws_core's own, written only where one end was minted by this run: an edge between two nodes aws_core
 holds is aws_core's to write. Which account and region a record is in follows aws_core's rule
 (``req-aws-core-account-dimension``): the ``aws.account`` and ``aws.region`` dimensions, never a
-``BELONGS_TO_ACCOUNT`` edge, which aws_core writes only for a resource another account owns. A VPC, subnet or
-security group gets the region but not the account: the metadata names the instance's account, and a shared VPC
-belongs to another one. ``USES_SECURITY_GROUP__aws_core`` is written only where the installed aws_core defines it.
+``BELONGS_TO_ACCOUNT`` edge, which aws_core writes only for a resource another account owns. The metadata names
+the instance's account and never the owner of its VPC, subnet or security groups, which in an AWS RAM shared VPC is
+another account. So who owns them is the operator's declaration (``integrations.aws_network_owner``,
+req-qualys-aws-4, ruled Q58a): with ``instance_account`` each gets the instance's account and is drawn under its
+account-region by aws_core's owner-only ``HOSTS_VPC``, ``HOSTS_SUBNET`` and ``HOSTS_SECURITY_GROUP``, and an interface
+gets the account; with ``unknown`` they get the region alone. ``USES_SECURITY_GROUP__aws_core`` and
+``LAUNCHED_FROM_LAUNCH_TEMPLATE__aws_core`` are written only where the installed aws_core defines them.
+
+The launch template an instance's ``aws:ec2launchtemplate:id`` tag names (an ``aws:`` tag EC2 stamps and no one can
+change) is minted by that id and linked from the instance (ruled Q58b). Auto Scaling groups are not minted: aws_core
+keys one by an ARN whose group UUID no Qualys field carries (ruled Q58c).
 """
 
 import re
@@ -35,6 +43,7 @@ SECURITY_GROUP = "aws_core__aws_security_group"
 ACCOUNT = "aws_core__aws_account"
 REGION = "aws_core__aws_region"
 ACCOUNT_REGION = "aws_core__aws_account_region"
+LAUNCH_TEMPLATE = "aws_core__aws_ec2_launch_template"
 #: Every type this module may mint, with its natural-key fields.
 KEYS: dict[str, tuple[str, ...]] = {
     INSTANCE: ("instance_id",),
@@ -45,6 +54,7 @@ KEYS: dict[str, tuple[str, ...]] = {
     ACCOUNT: ("account_id",),
     REGION: ("region_code",),
     ACCOUNT_REGION: ("account_id", "region_code"),
+    LAUNCH_TEMPLATE: ("ec2_launch_template_id",),
 }
 TYPES = frozenset(KEYS)
 
@@ -52,11 +62,16 @@ _DIGITS12 = frozenset("0123456789")
 #: AWS's id shapes: a prefix and 8 or 17 hex digits. A value of any other shape is left out, never minted.
 _AWS_ID = re.compile(r"(i|sg|vpc|subnet|eni)-[0-9a-f]{8}(?:[0-9a-f]{9})?")
 _REGION = re.compile(r"[a-z]{2}(?:-gov|-iso[a-z]*)?-[a-z]+-[0-9]{1,2}")
+_LAUNCH_TEMPLATE_ID = re.compile(r"lt-[0-9a-f]{17}")
+LAUNCH_TEMPLATE_TAG = "aws:ec2launchtemplate:id"
 
 
 ACCOUNT_DIMENSION = "aws.account"
 REGION_DIMENSION = "aws.region"
 USES_SECURITY_GROUP = "USES_SECURITY_GROUP__aws_core"
+LAUNCHED_FROM_LAUNCH_TEMPLATE = "LAUNCHED_FROM_LAUNCH_TEMPLATE__aws_core"
+#: ``integrations.aws_network_owner``: the operator's word that no VPC, subnet or security group is shared into the account.
+INSTANCE_ACCOUNT = "instance_account"
 
 
 class AwsView(Protocol):
@@ -150,7 +165,7 @@ def observe(host: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
-def mint(hosts: Iterable[dict[str, Any]], grid: AwsView, assets: dict[str, dict[str, Any]] | None = None) -> Minted:
+def mint(hosts: Iterable[dict[str, Any]], grid: AwsView, assets: dict[str, dict[str, Any]] | None = None, *, network_owner: str) -> Minted:
     """Every aws_core node and edge the hosts justify that the grid lacks (req-qualys-aws).
 
     ``assets``, the host asset search's records by Qualys host id (req-qualys-host-assets), adds each host's network
@@ -165,6 +180,8 @@ def mint(hosts: Iterable[dict[str, Any]], grid: AwsView, assets: dict[str, dict[
     dims: dict[str, dict[tuple[str, ...], dict[str, str]]] = {t: {} for t in KEYS}
     links: set[tuple[str, str, tuple[str, ...], str, tuple[str, ...]]] = set()
     group_edges = grid.has_edge_type(USES_SECURITY_GROUP)
+    template_edges = grid.has_edge_type(LAUNCHED_FROM_LAUNCH_TEMPLATE)
+    declared_owner = network_owner == INSTANCE_ACCOUNT
 
     def want(entity_type: str, key: tuple[str, ...], fields: dict[str, Any], where: dict[str, str | None]) -> None:
         held = wanted[entity_type].setdefault(key, {})
@@ -184,6 +201,9 @@ def mint(hosts: Iterable[dict[str, Any]], grid: AwsView, assets: dict[str, dict[
         acct, region = o["account_id"], o["region"]
         owned = {ACCOUNT_DIMENSION: acct, REGION_DIMENSION: region}
         regional = {REGION_DIMENSION: region}
+        # The network's account only on the operator's declaration (req-qualys-aws-4); otherwise the region alone.
+        network = owned if declared_owner else regional
+        footprint = (acct, region) if acct and region and declared_owner else None
         want(INSTANCE, iid, {"name": o["instance_id"], "instance_id": o["instance_id"], "ec2_type": o["instance_type"], "ami_id": o["ami_id"],
                              "private_ip": o["private_ip"], "public_ip": o["public_ip"], "state": o["state"], "tags": o["tags"]}, owned)
         if acct:
@@ -195,20 +215,31 @@ def mint(hosts: Iterable[dict[str, Any]], grid: AwsView, assets: dict[str, dict[
             link("HOSTS_EC2_INSTANCE__aws_core", ACCOUNT_REGION, (acct, region), INSTANCE, iid)
         vpc = (o["vpc_id"],) if o["vpc_id"] else None
         if vpc:
-            want(VPC, vpc, {"name": o["vpc_id"], "vpc_id": o["vpc_id"]}, regional)
+            want(VPC, vpc, {"name": o["vpc_id"], "vpc_id": o["vpc_id"]}, network)
+            if footprint:
+                link("HOSTS_VPC__aws_core", ACCOUNT_REGION, footprint, VPC, vpc)
         if o["subnet_id"]:
             subnet = (o["subnet_id"],)
-            want(SUBNET, subnet, {"name": o["subnet_id"], "subnet_id": o["subnet_id"], "availability_zone": o["zone_name"]}, regional)
+            want(SUBNET, subnet, {"name": o["subnet_id"], "subnet_id": o["subnet_id"], "availability_zone": o["zone_name"]}, network)
             link("RESIDES_IN_SUBNET__aws_core", INSTANCE, iid, SUBNET, subnet)
             if vpc:
                 link("PARTITIONED_INTO_SUBNET__aws_core", VPC, vpc, SUBNET, subnet)
+            if footprint:
+                link("HOSTS_SUBNET__aws_core", ACCOUNT_REGION, footprint, SUBNET, subnet)
         for iface in (assets.get(o["host_id"] or "") or {}).get("interfaces") or []:
             eni = iface.get("interface_id")
             if isinstance(eni, str) and eni.startswith("eni-") and _AWS_ID.fullmatch(eni):
-                want(INTERFACE, (eni,), {"name": eni, "ec2_network_interface_id": eni}, regional)
+                want(INTERFACE, (eni,), {"name": eni, "ec2_network_interface_id": eni}, network)
                 link("ATTACHED_TO_INSTANCE__aws_core", INTERFACE, (eni,), INSTANCE, iid)
+        template = (o["tags"] or {}).get(LAUNCH_TEMPLATE_TAG)
+        if isinstance(template, str) and _LAUNCH_TEMPLATE_ID.fullmatch(template):
+            want(LAUNCH_TEMPLATE, (template,), {"name": template, "ec2_launch_template_id": template}, regional)
+            if template_edges:
+                link(LAUNCHED_FROM_LAUNCH_TEMPLATE, INSTANCE, iid, LAUNCH_TEMPLATE, (template,))
         for sg in o["security_groups"]:
-            want(SECURITY_GROUP, (sg,), {"name": o["group_names"].get(sg) or sg, "group_id": sg}, regional)
+            want(SECURITY_GROUP, (sg,), {"name": o["group_names"].get(sg) or sg, "group_id": sg}, network)
+            if footprint:
+                link("HOSTS_SECURITY_GROUP__aws_core", ACCOUNT_REGION, footprint, SECURITY_GROUP, (sg,))
             if vpc:
                 link("RESIDES_IN_VPC__aws_core", SECURITY_GROUP, (sg,), VPC, vpc)
             if group_edges:

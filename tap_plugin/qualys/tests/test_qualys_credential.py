@@ -144,7 +144,7 @@ def _settings(**overrides: Any) -> dict[str, Any]:
         "subscription": "acme-prod",
         "scope": {"by": "all", "max_days_since_last_vm_scan": None},
         "sources": {"detections": True, "knowledgebase": True, "tags": True, "host_assets": False},
-        "integrations": {"aws": False},
+        "integrations": {"aws": False, "aws_network_owner": "unknown"},
         "networks": {"mode": "none"},
         "account": {"source": "gateway_token"},
     }

@@ -142,6 +142,15 @@ class TestPackageTable:
         assert not only.mapping_unambiguous
 
     @pytest.mark.spec("req-qualys-parsers-6")
+    @pytest.mark.parametrize(
+        ("version", "stripped"),
+        [("1.0-1.x86_64.x86_64", "1.0-1.x86_64"), ("1.0.x86_64-1", "1.0.x86_64-1"), ("1.0-1.x86_64\n", "1.0-1.x86_64\n"), ("1.0-1_x86_64", "1.0-1_x86_64")],
+    )
+    def test_only_one_trailing_dotted_token_is_removed(self, version: str, stripped: str) -> None:
+        # The pattern is a stripper now, not only a detector (PR #118 review): one token, at the very end, with its dot.
+        assert package_table.without_arch("rpm", version) == stripped
+
+    @pytest.mark.spec("req-qualys-parsers-6")
     def test_the_token_is_removed_only_for_rpm(self) -> None:
         assert package_table.package_version("deb", "1.0-1.x86_64") == "1.0-1.x86_64"
         assert package_table.without_arch("rpm", "6.1.176-221.367.amzn2023.x86_64") == "6.1.176-221.367.amzn2023"

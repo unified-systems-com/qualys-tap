@@ -23,7 +23,8 @@ _HEADER = ("package", "installed version", "required version")
 _DEB = re.compile(r"\b(debian|ubuntu)\b", re.I)
 _RPM = re.compile(r"\b(red ?hat|rhel|centos|amazon linux|fedora|rocky|alma ?linux|oracle linux|suse|sles|opensuse)\b", re.I)
 _EPOCH = re.compile(r"^\d+:")
-_RPM_ARCH = re.compile(r"\.(x86_64|i[3-6]86|aarch64|arm64|ppc64le|s390x|noarch)$")
+#: One trailing architecture token with its dot. \Z, not $, which also matches just before a final newline.
+_RPM_ARCH = re.compile(r"\.(x86_64|i[3-6]86|aarch64|arm64|ppc64le|s390x|noarch)\Z")
 
 
 def _lines(results: str) -> list[str]:

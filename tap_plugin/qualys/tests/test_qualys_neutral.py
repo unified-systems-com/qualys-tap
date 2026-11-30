@@ -22,6 +22,7 @@ from tap_grid.services import create_node
 from tap_plugin.qualys import neutral
 from tap_plugin.qualys.decompose import COMPLETE, WINDOW, Run, decompose, document
 from tap_plugin.qualys.identity import subscription_key
+from tap_plugin.qualys.models import QualysHost
 from tap_plugin.qualys.parse import KnowledgeBasePage, parse_detection_page, parse_knowledgebase_page
 from tap_plugin.qualys.store import GridStore
 from tap_plugin.qualys.tests.test_qualys_decompose import FakeGrid
@@ -364,6 +365,32 @@ class TestImported:
         assert Edge.objects.filter(edge_type=neutral.FOUND_IN_PACKAGE, to_entity_id=package.entity_id).count() == 1
         assert Edge.objects.filter(edge_type=neutral.DETAILS, to_entity_id=finding.entity_id).count() == 1
         assert Edge.objects.filter(edge_type=neutral.ABOUT_VULNERABILITY, to_entity_id=record.entity_id).count() == 1
+
+    @pytest.mark.spec("req-qualys-neutral-3")
+    def test_a_changed_carrier_set_is_claimed_whole(self) -> None:
+        # Refs are batch-local labels; an edge is its type and its two ends. Run two, naming two packages, sends a
+        # complete inbound claim on the finding whose asserted set is exactly its two package edges, so core can
+        # retire run one's host edge. Core judges a claim only inside a collector run and applies it under that
+        # collector's reconcile authority (req-grid-reconcile-edge-authority); a bare import, as here, changes
+        # nothing, so the host edge is still live beside the new ones.
+        kb = _kb(_vuln("6666666", "CVE-1"), _vuln("38170"), _vuln("11827"), _vuln("45038"))  # every QID read: a whole host
+        two = "webkit2gtk\t2.44.2-1~deb12u1\t2.44.3-1~deb12u1\nlibjavascriptcoregtk-4.1-0\t2.44.2-1~deb12u1\t2.44.3-1~deb12u1"
+        doc: dict[str, Any] = {}
+        for hour, pages in ((18, _pages(**{"Ubuntu 22.04.4 LTS": "Windows Server 2022"})), (19, _pages(**{"webkit2gtk\t2.44.2-1~deb12u1\t2.44.3-1~deb12u1": two}))):
+            at = datetime(2026, 11, 20, hour, tzinfo=UTC)
+            run = Run(api_host=HOST, label="acme", source="file", read_kind=COMPLETE, started_at=at, read_at=at, applied_filter={})
+            doc = document(decompose(run, pages, kb, GridStore()), run)
+            imported = grift_import(doc)
+            assert not imported.errors, imported.errors
+        (batch,) = doc["batches"]
+        (claim,) = [c for c in batch["edge_cases"]["authority"] if c["edge_type"] == neutral.CARRIES]
+        assert (claim["direction"], claim["read"]) == ("inbound", "complete")
+        asserted = [e["edge"] for e in batch["edges"] if e["edge"]["edge_type"] == neutral.CARRIES]
+        assert sorted(e["from_key"]["key"]["name"] for e in asserted) == ["libjavascriptcoregtk-4.1-0", "webkit2gtk"]
+        finding = apps.get_model("compliance_core", "ComplianceFinding").objects.get(source="qualys")
+        host = QualysHost.objects.get(host_id="1001").entity_id
+        live = Edge.objects.filter(edge_type=neutral.CARRIES, to_entity_id=finding.entity_id)
+        assert sum(e.from_entity_id == host for e in live) == 1 and live.count() == 3
 
     def test_a_second_run_writes_no_second_finding_or_edge(self) -> None:
         self._load()

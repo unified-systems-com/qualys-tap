@@ -102,6 +102,16 @@ class TestOnTheGrid:
         counters = QualysScanRun.objects.get(subscription_key=KEY).counters
         assert counters["shared_hosts_created"] == 1 and counters["installs"] == 2
 
+    @pytest.mark.spec("req-qualys-installed-software-7")
+    def test_a_package_both_a_detection_and_the_software_name_is_written_once(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
+        # The fixture's detection names webkit2gtk 2.44.2-1~deb12u1; on a grid holding no package, the detection part
+        # and the installed-software part each created it, and GRIFT refused the batch as a duplicate ref.
+        software = SOFTWARE.replace("</list>", "<HostAssetSoftware><name>webkit2gtk</name><version>2.44.2-1~deb12u1</version></HostAssetSoftware></list>")
+        _collector(monkeypatch, _router(software)).run()  # a refused batch raises here
+        assert QualysScanRun.objects.get(subscription_key=KEY).counters["packages_created"] == 3  # openssl, bash, webkit2gtk
+        assert get_model_class("computing_core__package").objects.filter(name="webkit2gtk").count() == 1
+        assert (INSTANCE, "webkit2gtk 2.44.2-1~deb12u1") in _installs()
+
     @pytest.mark.spec("req-qualys-installed-software-2")
     def test_a_host_another_plugin_holds_is_linked_and_never_rewritten(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
         _hold_host(name="web-1", kind="virtual_machine")

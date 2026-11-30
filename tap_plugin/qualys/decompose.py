@@ -472,7 +472,8 @@ def _neutral(key: str, grid: GridView, result: Result, run_detections: dict[str,
                 result.edges.append(edge_to_key(f"e-cve-{qid}-{cve}", neutral.ABOUT_VULNERABILITY, f"q{qid}", neutral.VULNERABILITY_TYPE, {"vuln_id": cve}))
 
     # Packages: a link from each detection read this run to each package a parser was sure of, and every
-    # package a link or a carrier names created with its key fields where the grid holds none.
+    # package a link or a carrier names created with its key fields where neither the grid nor this batch holds it
+    # (the installed software may have created it already: one ref twice is a refused batch).
     wanted: set[tuple[str, str, str]] = set()
     for dets in run_detections.values():
         for d in dets:
@@ -487,9 +488,11 @@ def _neutral(key: str, grid: GridView, result: Result, run_detections: dict[str,
                 result.count("package_links")
     wanted.update(c for g in groups for c in g.carriers())
     package_dims = grid.default_dimensions(neutral.PACKAGE_TYPE)
+    in_batch = {n["entity"]["ref"] for n in result.nodes if n["entity"]["entity_type"] == neutral.PACKAGE_TYPE}
     for package in sorted(wanted - grid.held_packages(wanted)):
-        result.nodes.append(neutral.package_node(f"p:{'/'.join(package)}", package, package_dims))
-        result.count("packages_created")
+        if (ref := f"p:{'/'.join(package)}") not in in_batch:
+            result.nodes.append(neutral.package_node(ref, package, package_dims))
+            result.count("packages_created")
 
     # The findings, their edges, and one authority claim each so a changed carrier leaves exactly one edge. A run
     # that skipped an entry, or met a host twice, cannot say it saw every detection behind a finding, so its claims

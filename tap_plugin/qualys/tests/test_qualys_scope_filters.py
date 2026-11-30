@@ -23,7 +23,7 @@ def _settings(scope: dict[str, Any]) -> dict[str, Any]:
         "subscription": "acme-prod",
         "scope": scope,
         "sources": {"detections": True, "knowledgebase": True, "tags": True, "host_assets": False},
-        "integrations": {"aws": False},
+        "integrations": {"aws": False, "aws_network_owner": "unknown"},
         "networks": {"mode": "none"},
         "account": {"source": "none"},
     }
@@ -244,3 +244,33 @@ class TestVersionTwo:
         with pytest.raises(SettingsInvalidError, match=named):
             migrate_settings(check_declaration(QualysCollector), settings, 1)
         assert settings["scope"] == scope  # nothing filled in, nothing changed
+
+
+@pytest.mark.spec("req-qualys-aws-4")
+class TestVersionThree:
+    def test_settings_declaring_the_network_owner_migrate_from_two_unchanged(self) -> None:
+        from tap_cares.run_configuration import assert_migrates
+
+        from tap_plugin.qualys.collectors.qualys_collector import QualysCollector
+
+        settings = _settings(_tags())
+        assert_migrates(QualysCollector, settings, settings, from_version=2)
+
+    def test_a_version_two_configuration_without_it_is_refused_naming_it(self) -> None:
+        from tap_cares.run_configuration import SettingsInvalidError, check_declaration, migrate_settings
+
+        from tap_plugin.qualys.collectors.qualys_collector import QualysCollector
+
+        settings = {**_settings(_tags()), "integrations": {"aws": True}}
+        with pytest.raises(SettingsInvalidError, match="aws_network_owner"):
+            migrate_settings(check_declaration(QualysCollector), settings, 2)
+        assert settings["integrations"] == {"aws": True}  # nothing filled in
+
+    @pytest.mark.parametrize("owner", ["instance_account", "unknown"])
+    def test_the_owner_is_carried_as_declared(self, owner: str) -> None:
+        settings = {**_settings(_tags()), "integrations": {"aws": True, "aws_network_owner": owner}}
+        assert cred.subscription_from_settings(settings, HOST).aws_network_owner == owner
+
+    def test_another_owner_is_refused(self) -> None:
+        with pytest.raises(cred.SettingsError, match="settings do not match"):
+            cred.subscription_from_settings({**_settings(_tags()), "integrations": {"aws": True, "aws_network_owner": "shared"}}, HOST)

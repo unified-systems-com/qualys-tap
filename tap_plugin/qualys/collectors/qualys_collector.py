@@ -42,6 +42,7 @@ from tap_plugin.qualys.credential import (
     subscription_from_settings,
     credential_schema,
     settings_1_to_2,
+    settings_2_to_3,
 )
 from tap_plugin.qualys.decompose import Run, decompose, documents
 from tap_plugin.qualys.read_kind import NARROWER
@@ -93,6 +94,14 @@ def _bounded(call: Any, what: str) -> Response:
         raise TimeoutError(f"{what} did not finish within its ceiling") from exc
 
 
+def _surface_filter(scope: dict[str, Any], window_start: datetime | None) -> str | None:
+    """The detection listing's source-side filter, verbatim as Qualys's parameters, or None when it had none."""
+    params = live.scope_params(scope)
+    if window_start is not None:
+        params["vm_processed_after"] = window_start.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return "&".join(f"{k}={v}" for k, v in sorted(params.items())) or None
+
+
 class QualysCollector(CollectorBase):
     """Read host detections and their knowledge-base records from one configured Qualys subscription."""
 
@@ -101,9 +110,10 @@ class QualysCollector(CollectorBase):
 
     # The run configuration (req-qualys-run-configuration, req-tap-cares-runconfig-schema-1).
     CONFIG_SCHEMA: ClassVar[dict[str, Any]] = settings_schema()
-    # Version 2 added the scope filters (req-qualys-scope-filters); its step refuses rather than fill them in.
-    CONFIG_SCHEMA_VERSION: ClassVar[int] = 2
-    CONFIG_MIGRATIONS: ClassVar[dict[int, Any]] = {2: settings_1_to_2}
+    # Version 2 added the scope filters (req-qualys-scope-filters), version 3 the AWS network owner (req-qualys-aws-4);
+    # each step refuses rather than fill a setting in.
+    CONFIG_SCHEMA_VERSION: ClassVar[int] = 3
+    CONFIG_MIGRATIONS: ClassVar[dict[int, Any]] = {2: settings_1_to_2, 3: settings_2_to_3}
     # Two runs of one configuration read the same subscription: they serialize on hold_subscription and the
     # later one writes nothing, so a second concurrent run only spends reads.
     OVERLAP_WITHIN_CONFIGURATION: ClassVar[bool] = False
@@ -126,6 +136,39 @@ class QualysCollector(CollectorBase):
         return CollectorSelfTestResult.from_checks(
             [check_pass("CONFIGURED", f"{credential.qualified} is valid for subscription {subscription.label}.", context=context)],
             summary="The configuration is usable.",
+        )
+
+    def _record_detection_surface(self, subscription: Subscription, got: Any, result: Any, started: datetime, written: list[str]) -> None:
+        """The run's completeness statement for the detection listing (req-qualys-reconcile, ruled Q59).
+
+        Core applies the run's edge-authority claims, such as a finding's changed carriers, only in the reconcile
+        phase, which runs only after a completeness statement, and only under the Collector's reconcile authority
+        (``manage.py arm_reconcile``). The surface names no containment edge (``edge_type`` null), and no qualys type
+        declares ``CONTAINMENT_EDGES``, so core derives no retirement candidate from it: host withdrawal stays
+        qualys's own (req-qualys-states-5). Every value is the run's own verdict.
+        """
+        reasons = {"source_consistent": "no_snapshot: Qualys promises no snapshot across detection pages",
+                   "edge_type": "not_containment: qualys withdraws hosts itself; no retirement is delegated to core"}
+        if not got.walk_complete:
+            reasons["enumeration_complete"] = "walk_incomplete: the detection walk stopped before its last page"
+        admitted = not result.partly_read_pages and not got.detection_pages_not_read
+        if not admitted:
+            reasons["admitted"] = "partly_read: a detection page was not read whole"
+        self.record_surface(
+            relation="subscription.host_detections",
+            subject=subscription.key,
+            edge_type=None,
+            filter=_surface_filter(subscription.standing_scope, got.window_start),
+            interval={"first": started.isoformat(), "last": datetime.now(UTC).isoformat()},
+            scope_authorized=True,
+            enumeration_complete=got.walk_complete,
+            source_consistent="unknown",
+            source_promise=None,
+            filter_control=None,
+            count_observed=result.counters.get("hosts", 0),
+            admitted=admitted,
+            applied_batches=written,
+            reasons=reasons,
         )
 
     def run(self) -> None:
@@ -236,6 +279,7 @@ class QualysCollector(CollectorBase):
             tags_not_read=got.tags.not_read if got.tags is not None else [],
             switched_off=got.switched_off,
             aws=subscription.integrations["aws"],
+            aws_network_owner=subscription.aws_network_owner,
             networks=subscription.networks,
             host_assets=got.host_assets.assets if got.host_assets is not None else None,
             host_assets_not_read=got.host_assets.not_read if got.host_assets is not None else [],
@@ -255,8 +299,12 @@ class QualysCollector(CollectorBase):
             run_node = next(n for n in result.nodes if n["entity"]["ref"] == "run")
             run_node["node"]["finished_at"] = datetime.now(UTC).isoformat()
             # A rejected batch raises (the abort default), so a later batch, and the seal above all, is never sent.
+            written: list[str] = []
             for doc in documents(result, run):
-                self.submit_grift(doc)
+                imported = self.submit_grift(doc)
+                written.extend(str(b.batch_entity_id) for b in imported.imported_batches)
+            if subscription.sources["detections"]:
+                self._record_detection_surface(subscription, got, result, started, written)
         line = (f"{credential.qualified}: {result.read_kind} read, {len(got.pages)} page(s), {result.counters.get('hosts', 0)} host(s), "
                 f"{result.counters.get('detections', 0)} detection(s), {result.counters.get('neutral_findings', 0)} neutral finding(s), "
                 f"{result.counters.get('tags', 0)} tag(s); "

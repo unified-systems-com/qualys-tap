@@ -40,6 +40,16 @@ scripts/spawn-session.sh <label> --from 'git+https://github.com/unified-systems-
 
 The in-package `ci` record (`tap_plugin/qualys/boot/ci.boot.json`) installs exactly the plugins this one depends on: `computing_core`, `compliance_core` and `aws_core`. Run the tests in that stack with `pytest --pyargs tap_plugin.qualys`.
 
+## Upgrading to v0.17.0
+
+Every run configuration's `integrations` declares a new setting, so edit each one before upgrading. A configuration without it is marked invalid when a run starts, naming the setting, and is left as it is until you edit it.
+
+- `aws_network_owner` is `unknown` or `instance_account`. It decides how the AWS integration places the VPCs, subnets, security groups and interfaces it mints.
+  - `unknown` writes what earlier versions wrote: those nodes carry their region only.
+  - `instance_account` says no VPC, subnet or security group is shared into these accounts through AWS RAM. Each node then carries its instance's `aws.account`, and the VPC, subnet and security group are drawn under the instance's account-region with aws_core's `HOSTS_VPC`, `HOSTS_SUBNET` and `HOSTS_SECURITY_GROUP`. Declare it only when that is true: a shared VPC would be placed under the wrong account.
+- With the AWS integration on, an instance's launch template is minted from its `aws:ec2launchtemplate:id` tag. It is linked to the instance once aws_core defines `LAUNCHED_FROM_LAUNCH_TEMPLATE` (aws-core-tap#318).
+- A finding whose detections name several packages, such as `kernel`, `kernel-tools` and `kernel-headers`, is now carried by each package rather than by the host, and records the fix when they all name the same version.
+
 ## Upgrading to v0.16.0
 
 Every run configuration's `scope` declares two new settings. A configuration without them is refused when the run starts, so edit each one before upgrading.

@@ -161,7 +161,7 @@ class TestMinting:
                 return {}
 
         host = {"cloud_provider": "AWS", "cloud_service": "EC2", "cloud_resource_id": INSTANCE, "ec2_metadata": METADATA, "cloud_tags": None}
-        got = aws_mint.mint([host], NoAws())
+        got = aws_mint.mint([host], NoAws(), network_owner="unknown")
         assert got.absent and not got.nodes and not got.edges
 
 
@@ -206,7 +206,7 @@ class TestTheGroupEdge:
                 return {}
 
         host = {"cloud_provider": "AWS", "cloud_service": "EC2", "cloud_resource_id": INSTANCE, "ec2_metadata": METADATA, "cloud_tags": None}
-        got = aws_mint.mint([host], Grid())
+        got = aws_mint.mint([host], Grid(), network_owner="unknown")
         uses = [e for e in got.edges if e["edge"]["edge_type"] == aws_mint.USES_SECURITY_GROUP]
         assert [(e["edge"]["from_ref"], e["edge"]["to_ref"]) for e in uses] == [(f"aws:aws_ec2_instance:{INSTANCE}", "aws:aws_security_group:sg-0aaa1111")]
         assert not [e for e in got.edges if e["edge"]["edge_type"] == "BELONGS_TO_ACCOUNT__aws_core"]
@@ -224,3 +224,95 @@ class TestTheContract:
         with pytest.raises(PageRefused, match="CLOUD_TAG lacks required VALUE"):
             parse_detection_page(_page().replace(b"<VALUE>web-1</VALUE>", b"", 1))
 
+
+
+class _AllEdges:
+    """A grid that holds nothing and defines every edge type."""
+
+    def __init__(self, *, held: dict[str, set[Any]] | None = None, edges: bool = True) -> None:
+        self.held, self.edges = held or {}, edges
+
+    def held_keys(self, entity_type: str, keys: Any) -> set[Any]:
+        return self.held.get(entity_type, set()) & set(keys)
+
+    def has_edge_type(self, slug: str) -> bool:
+        return self.edges
+
+    def default_dimensions(self, entity_type: str) -> dict[str, str]:
+        return {}
+
+
+_TEMPLATE = "lt-0123456789abcdef0"
+
+
+def _host(**tags: str) -> dict[str, Any]:
+    meta = {**METADATA, "latest/dynamic/instance-identity/document/region": "us-east-1"}
+    return {"host_id": "1001", "cloud_provider": "AWS", "cloud_service": "EC2", "cloud_resource_id": INSTANCE, "ec2_metadata": meta,
+            "cloud_tags": [{"name": k, "value": v} for k, v in tags.items()]}
+
+
+def _dims(got: Any, entity_type: str) -> dict[str, str]:
+    (node,) = [n for n in got.nodes if n["entity"]["entity_type"] == entity_type]
+    return node["entity"]["dimensions"]
+
+
+def _links(got: Any, slug: str) -> list[tuple[str, str]]:
+    return [(e["edge"].get("from_ref") or str(e["edge"].get("from_key")), e["edge"].get("to_ref") or str(e["edge"].get("to_key")))
+            for e in got.edges if e["edge"]["edge_type"] == slug]
+
+
+@pytest.mark.spec("req-qualys-aws-4")
+class TestTheNetworkOwner:
+    NETWORK = (aws_mint.VPC, aws_mint.SUBNET, aws_mint.SECURITY_GROUP)
+    HOSTS = ("HOSTS_VPC__aws_core", "HOSTS_SUBNET__aws_core", "HOSTS_SECURITY_GROUP__aws_core")
+
+    def test_unknown_gives_the_network_its_region_alone(self) -> None:
+        got = aws_mint.mint([_host()], _AllEdges(), network_owner="unknown")
+        for entity_type in self.NETWORK:
+            assert _dims(got, entity_type) == {"aws.region": "us-east-1"}
+        assert not [e for e in got.edges if e["edge"]["edge_type"] in self.HOSTS]
+
+    def test_instance_account_places_the_network_under_the_instances_footprint(self) -> None:
+        got = aws_mint.mint([_host()], _AllEdges(), network_owner="instance_account")
+        for entity_type in self.NETWORK:
+            assert _dims(got, entity_type) == {"aws.account": "123456789012", "aws.region": "us-east-1"}
+        footprint = "aws:aws_account_region:123456789012/us-east-1"
+        assert _links(got, "HOSTS_VPC__aws_core") == [(footprint, "aws:aws_vpc:vpc-0123abcd")]
+        assert _links(got, "HOSTS_SUBNET__aws_core") == [(footprint, "aws:aws_subnet:subnet-0456efab")]
+        assert _links(got, "HOSTS_SECURITY_GROUP__aws_core") == [(footprint, "aws:aws_security_group:sg-0aaa1111")]
+
+    def test_an_interface_gets_the_account_on_the_declaration(self) -> None:
+        assets = {"1001": {"interfaces": [{"interface_id": "eni-0123456789abcdef0"}]}}
+        assert _dims(aws_mint.mint([_host()], _AllEdges(), assets, network_owner="unknown"), aws_mint.INTERFACE) == {"aws.region": "us-east-1"}
+        assert _dims(aws_mint.mint([_host()], _AllEdges(), assets, network_owner="instance_account"), aws_mint.INTERFACE) == {
+            "aws.account": "123456789012", "aws.region": "us-east-1"}
+
+    def test_no_hosts_edge_between_two_held_nodes(self) -> None:
+        held = {aws_mint.VPC: {("vpc-0123abcd",)}, aws_mint.ACCOUNT_REGION: {("123456789012", "us-east-1")}}
+        got = aws_mint.mint([_host()], _AllEdges(held=held), network_owner="instance_account")
+        assert not _links(got, "HOSTS_VPC__aws_core")  # both ends are aws_core's: its edge to write
+        assert len(_links(got, "HOSTS_SUBNET__aws_core")) == 1  # the subnet was minted, so its edge is ours
+
+
+@pytest.mark.spec("req-qualys-aws-5")
+class TestTheLaunchTemplate:
+    def test_the_template_the_tag_names_is_minted_and_linked(self) -> None:
+        got = aws_mint.mint([_host(**{"aws:ec2launchtemplate:id": _TEMPLATE, "Name": "web-1"})], _AllEdges(), network_owner="unknown")
+        (template,) = [n for n in got.nodes if n["entity"]["entity_type"] == aws_mint.LAUNCH_TEMPLATE]
+        assert template["node"] == {"name": _TEMPLATE, "ec2_launch_template_id": _TEMPLATE}
+        assert template["entity"]["dimensions"] == {"aws.region": "us-east-1"}
+        assert _links(got, aws_mint.LAUNCHED_FROM_LAUNCH_TEMPLATE) == [(f"aws:aws_ec2_instance:{INSTANCE}", f"aws:aws_ec2_launch_template:{_TEMPLATE}")]
+
+    def test_no_edge_without_aws_cores_edge_type(self) -> None:
+        got = aws_mint.mint([_host(**{"aws:ec2launchtemplate:id": _TEMPLATE})], _AllEdges(edges=False), network_owner="unknown")
+        assert not _links(got, aws_mint.LAUNCHED_FROM_LAUNCH_TEMPLATE)
+
+    @pytest.mark.parametrize("value", ["lt-short", "LT-0123456789ABCDEF0", ""])
+    def test_a_malformed_template_id_is_left_out(self, value: str) -> None:
+        got = aws_mint.mint([_host(**{"aws:ec2launchtemplate:id": value})], _AllEdges(), network_owner="unknown")
+        assert not [n for n in got.nodes if n["entity"]["entity_type"] == aws_mint.LAUNCH_TEMPLATE]
+
+    def test_no_auto_scaling_group_is_minted(self) -> None:
+        # Ruled Q58c: aws_core keys a group by an ARN whose UUID no Qualys field carries.
+        got = aws_mint.mint([_host(**{"aws:autoscaling:groupName": "web-asg"})], _AllEdges(), network_owner="instance_account")
+        assert not [n for n in got.nodes if "autoscaling" in n["entity"]["entity_type"]]

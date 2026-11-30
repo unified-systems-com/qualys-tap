@@ -25,7 +25,7 @@ from typing import Any, Protocol
 from tap_plugin.computing_core import key_dimensions
 from tap_plugin.computing_core.addresses import host_scoped_kind
 from tap_plugin.qualys import neutral
-from tap_plugin.qualys.parsers.package_table import _unambiguous, ecosystem_of
+from tap_plugin.qualys.parsers.package_table import _unambiguous, ecosystem_of, package_version
 
 from tap_grid.natural_key import encode_key_part
 
@@ -241,7 +241,7 @@ def packages_of(software: list[dict[str, Any]] | None, os_name: Any) -> list[tup
     for item in software or []:
         name, version = item.get("name"), item.get("version")
         if isinstance(name, str) and isinstance(version, str) and _unambiguous(ecosystem, name, version):
-            key = (ecosystem, name, version)
+            key = (ecosystem, name, package_version(ecosystem, version))
             if neutral.package_fits(key):
                 out.append(key)  # type: ignore[arg-type]
     return sorted(set(out))  # type: ignore[arg-type]

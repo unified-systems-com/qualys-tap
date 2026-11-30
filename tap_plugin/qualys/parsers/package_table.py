@@ -17,13 +17,14 @@ from typing import Any
 
 from tap_plugin.qualys.parsers import PackageObservation, ParserFailed
 
-PARSER_VERSION = "1"
+PARSER_VERSION = "2"
 
 _HEADER = ("package", "installed version", "required version")
 _DEB = re.compile(r"\b(debian|ubuntu)\b", re.I)
 _RPM = re.compile(r"\b(red ?hat|rhel|centos|amazon linux|fedora|rocky|alma ?linux|oracle linux|suse|sles|opensuse)\b", re.I)
 _EPOCH = re.compile(r"^\d+:")
-_RPM_ARCH = re.compile(r"\.(x86_64|i[3-6]86|aarch64|arm64|ppc64le|s390x|noarch)$")
+#: One trailing architecture token with its dot. \Z, not $, which also matches just before a final newline.
+_RPM_ARCH = re.compile(r"\.(x86_64|i[3-6]86|aarch64|arm64|ppc64le|s390x|noarch)\Z")
 
 
 def _lines(results: str) -> list[str]:
@@ -57,12 +58,30 @@ def ecosystem_of(os_name: Any) -> str | None:
     return None
 
 
-def _unambiguous(ecosystem: str | None, name: str, version: str) -> bool:
-    if ecosystem is None or not name or not version:
-        return False
+def without_arch(ecosystem: str | None, version: str) -> str:
+    """The version with an RPM's trailing architecture token removed; any other version as given.
+
+    Qualys writes every installed RPM as ``version-release.arch`` (``6.1.176-221.360.amzn2023.x86_64``) and the
+    required version without the token. computing_core keeps architecture out of a package's identity (two
+    architectures of one release are one node), so the token is spelling, not a second release.
+    """
+    return _RPM_ARCH.sub("", version) if ecosystem == "rpm" else version
+
+
+def package_version(ecosystem: str | None, version: str | None) -> str | None:
+    """The computing_core package version a reported version names, or None when it does not name one for sure.
+
+    A dpkg epoch is left ambiguous: whether computing_core's version carries it is not settled here.
+    """
+    if ecosystem is None or not version:
+        return None
     if ecosystem == "deb" and _EPOCH.match(version):
-        return False
-    return not (ecosystem == "rpm" and _RPM_ARCH.search(version))
+        return None
+    return without_arch(ecosystem, version) or None
+
+
+def _unambiguous(ecosystem: str | None, name: str, version: str) -> bool:
+    return bool(name) and package_version(ecosystem, version) is not None
 
 
 def parse(detection: Mapping[str, Any]) -> list[PackageObservation]:

@@ -278,6 +278,27 @@ class TestVulnerabilityRecord:
 
 
 class TestPackageLink:
+    @pytest.mark.spec("req-qualys-parsers-6")
+    def test_an_rpm_row_links_carries_and_gives_the_fix(self) -> None:
+        # Qualys writes the installed RPM with its architecture and the required version without it (#117).
+        pages = _pages(**{"Ubuntu 22.04.4 LTS": "Amazon Linux 2023", "webkit2gtk\t2.44.2-1~deb12u1\t2.44.3-1~deb12u1": "kernel\t6.1.176-221.360.amzn2023.x86_64\t6.1.176-221.367.amzn2023"})
+        result = decompose(_run(), pages, _kb(_vuln("6666666", "CVE-1")), FakeGrid())
+        kernel = ("rpm", "kernel", "6.1.176-221.360.amzn2023")
+        (link,) = _edges(result, neutral.FOUND_IN_PACKAGE)
+        assert link["to_key"] == neutral.package_ref(kernel)
+        (package,) = _of(result, neutral.PACKAGE_TYPE)
+        assert package["node"] == {"ecosystem": "rpm", "name": "kernel", "version": "6.1.176-221.360.amzn2023"}
+        (carries,) = _edges(result, neutral.CARRIES)
+        assert carries["from_key"] == neutral.package_ref(kernel)
+        (concerns,) = _edges(result, neutral.CONCERNS)
+        assert concerns["properties"] == {"fixed_versions": ["6.1.176-221.367.amzn2023"]}
+
+    @pytest.mark.spec("req-qualys-parsers-6")
+    def test_a_required_version_with_an_architecture_gives_the_same_fix(self) -> None:
+        pages = _pages(**{"Ubuntu 22.04.4 LTS": "Amazon Linux 2023", "webkit2gtk\t2.44.2-1~deb12u1\t2.44.3-1~deb12u1": "kernel\t6.1.176-221.360.amzn2023.x86_64\t6.1.176-221.367.amzn2023.x86_64"})
+        (concerns,) = _edges(decompose(_run(), pages, _kb(_vuln("6666666", "CVE-1")), FakeGrid()), neutral.CONCERNS)
+        assert concerns["properties"] == {"fixed_versions": ["6.1.176-221.367.amzn2023"]}
+
     def test_unambiguous_observation_links_and_creates_with_keys_only(self) -> None:
         result = decompose(_run(), _pages(), _kb(), FakeGrid())
         (link,) = _edges(result, neutral.FOUND_IN_PACKAGE)

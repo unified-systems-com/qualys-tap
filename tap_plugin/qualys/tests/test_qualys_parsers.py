@@ -64,7 +64,7 @@ class TestRegistry:
 class TestFourStates:
     def test_parsed(self) -> None:
         got = _parse(_fixture("package_table.txt"))
-        assert got.state == "parsed" and got.parser_version == "package_table/1" and len(got.observations) == 2
+        assert got.state == "parsed" and got.parser_version == "package_table/2" and len(got.observations) == 2
 
     @pytest.mark.parametrize("results", [None, "", "Vulnerable registry key found\tHKLM\\Software\\X", "Packages:\nfoo 1.0"])
     def test_no_parser_is_not_no_package(self, results: str | None) -> None:
@@ -73,7 +73,7 @@ class TestFourStates:
 
     def test_parser_failed(self) -> None:
         got = _parse("Package\tInstalled Version\tRequired Version\nnot a row")
-        assert got.state == "parser_failed" and got.parser_version == "package_table/1" and "no package row" in got.failure
+        assert got.state == "parser_failed" and got.parser_version == "package_table/2" and "no package row" in got.failure
 
     def test_not_applicable(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(parsers, "NOT_APPLICABLE", {"45038": "an information-gathering QID"})
@@ -121,15 +121,41 @@ class TestPackageTable:
         assert only.ecosystem == ecosystem
         assert only.mapping_unambiguous is (ecosystem is not None)
 
+    def test_a_dpkg_epoch_is_ambiguous(self) -> None:
+        (only,) = _parse("Package\tInstalled Version\tRequired Version\npkg\t1:2.38.1-5+deb12u1\tz", DEBIAN).observations
+        assert only.installed_version == "1:2.38.1-5+deb12u1" and not only.mapping_unambiguous
+
+    @pytest.mark.spec("req-qualys-parsers-6")
     @pytest.mark.parametrize(
-        ("os_name", "version"),
-        [(DEBIAN, "1:2.38.1-5+deb12u1"), ("Amazon Linux 2023", "8.5.0-1.amzn2023.x86_64"), ("Amazon Linux 2023", "tzdata-2024a-1.noarch")],
+        ("version", "package_version"),
+        [("6.1.176-221.360.amzn2023.x86_64", "6.1.176-221.360.amzn2023"), ("2024a-1.amzn2023.noarch", "2024a-1.amzn2023"), ("8.5.0-1.el9.aarch64", "8.5.0-1.el9"), ("8.5.0-1.el9", "8.5.0-1.el9")],
     )
-    def test_epoch_or_architecture_is_ambiguous(self, os_name: str, version: str) -> None:
-        (only,) = _parse(f"Package\tInstalled Version\tRequired Version\npkg\t{version}\tz", os_name).observations
-        assert only.installed_version == version and not only.mapping_unambiguous
+    def test_an_rpm_architecture_is_spelling_not_identity(self, version: str, package_version: str) -> None:
+        # Qualys writes every installed RPM with its architecture; computing_core keeps architecture out of identity.
+        (only,) = _parse(f"Package\tInstalled Version\tRequired Version\nkernel\t{version}\t6.1.176-221.367.amzn2023", "Amazon Linux 2023").observations
+        assert only.installed_version == version  # the raw string stays as evidence
+        assert only.mapping_unambiguous and package_table.package_version("rpm", version) == package_version
+
+    @pytest.mark.spec("req-qualys-parsers-6")
+    def test_an_architecture_alone_names_no_version(self) -> None:
+        (only,) = _parse("Package\tInstalled Version\tRequired Version\npkg\t.x86_64\tz", "Amazon Linux 2023").observations
+        assert not only.mapping_unambiguous
+
+    @pytest.mark.spec("req-qualys-parsers-6")
+    @pytest.mark.parametrize(
+        ("version", "stripped"),
+        [("1.0-1.x86_64.x86_64", "1.0-1.x86_64"), ("1.0.x86_64-1", "1.0.x86_64-1"), ("1.0-1.x86_64\n", "1.0-1.x86_64\n"), ("1.0-1_x86_64", "1.0-1_x86_64")],
+    )
+    def test_only_one_trailing_dotted_token_is_removed(self, version: str, stripped: str) -> None:
+        # The pattern is a stripper now, not only a detector (PR #118 review): one token, at the very end, with its dot.
+        assert package_table.without_arch("rpm", version) == stripped
+
+    @pytest.mark.spec("req-qualys-parsers-6")
+    def test_the_token_is_removed_only_for_rpm(self) -> None:
+        assert package_table.package_version("deb", "1.0-1.x86_64") == "1.0-1.x86_64"
+        assert package_table.without_arch("rpm", "6.1.176-221.367.amzn2023.x86_64") == "6.1.176-221.367.amzn2023"
 
 
 def test_registry_import_is_stable() -> None:
     # Re-importing builds the same registry: claims are checked at import, not lazily.
-    assert set(importlib.reload(parsers).REGISTERED) == {"package_table/1"}
+    assert set(importlib.reload(parsers).REGISTERED) == {"package_table/2"}

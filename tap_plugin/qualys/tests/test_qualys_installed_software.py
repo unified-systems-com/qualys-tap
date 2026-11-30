@@ -79,6 +79,12 @@ class TestHostKey:
         assert shared_host.packages_of(software, "Ubuntu 22.04.4 LTS") == [("deb", "openssl", "3.0.2-0ubuntu1.15")]  # an epoch is ambiguous
         assert shared_host.packages_of(software, "Windows Server 2019") == []
 
+    @pytest.mark.spec("req-qualys-parsers-6")
+    def test_an_rpm_is_keyed_without_its_architecture(self) -> None:
+        # The same package node the detection link names (#117).
+        software = [{"name": "kernel", "version": "6.1.176-221.360.amzn2023.x86_64"}, {"name": "tzdata", "version": "2024a-1.amzn2023.noarch"}]
+        assert shared_host.packages_of(software, "Amazon Linux 2023") == [("rpm", "kernel", "6.1.176-221.360.amzn2023"), ("rpm", "tzdata", "2024a-1.amzn2023")]
+
 
 @pytest.mark.django_db
 class TestOnTheGrid:

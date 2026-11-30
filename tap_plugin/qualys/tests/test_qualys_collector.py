@@ -151,6 +151,25 @@ class TestFirstRun:
         sub = QualysSubscription.objects.get(subscription_key=KEY)
         assert sub.watermark == run.started_at and sub.last_complete_read_at == run.read_at
 
+    @pytest.mark.spec("req-qualys-states-7")
+    def test_the_run_states_its_detection_listing_and_delegates_no_retirement(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Ruled Q59: the statement lets core's reconcile phase apply the run's edge-authority claims; naming no
+        # containment edge, it derives no retirement candidate, so host withdrawal stays qualys's own.
+        collector = _collector(monkeypatch, Router())
+        collector.run()
+        (surface,) = collector._surfaces
+        assert (surface["relation"], surface["subject"], surface["edge_type"]) == ("subscription.host_detections", KEY, None)
+        assert surface["enumeration_complete"] is True and surface["admitted"] is True and surface["filter"] is None
+        assert surface["applied_batches"] and len(surface["applied_batches"]) == len(set(surface["applied_batches"]))
+        assert surface["count_observed"] == 2 and "source_consistent" in surface["reasons"]
+        # Core's own recorder accepts it as written, so the run task records the statement rather than logging a refusal.
+        from tap_grid.batch import create_batch
+        from tap_grid.completeness import record_completeness
+
+        recorded = record_completeness(create_batch("lifecycle"), collector._surfaces, produced_batches=surface["applied_batches"])
+        (stored,) = recorded["surfaces"]
+        assert stored["applied"] is True and stored["edge_type"] is None
+
     def test_probe_first_then_pages_then_knowledge_base(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
         router = Router()
         _collector(monkeypatch, router).run()

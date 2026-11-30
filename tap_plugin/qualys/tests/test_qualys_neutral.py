@@ -133,13 +133,38 @@ class TestCarrier:
         (concerns,) = _edges(result, neutral.CONCERNS)
         assert concerns["to_key"]["key"] == {"vuln_id": "CVE-1"} and concerns["properties"] == {"fixed_versions": ["2.44.3-1~deb12u1"]}
 
-    def test_two_packages_mean_the_host_carries(self) -> None:
+    @pytest.mark.spec("req-qualys-neutral-3")
+    def test_two_packages_sharing_a_fix_both_carry_it(self) -> None:
+        # Ruled Q57a: binary packages built from one source each carry the finding, and their one fix is recorded.
         two = "webkit2gtk\t2.44.2-1~deb12u1\t2.44.3-1~deb12u1\nlibjavascriptcoregtk-4.1-0\t2.44.2-1~deb12u1\t2.44.3-1~deb12u1"
         result = decompose(_run(), _pages(**{"webkit2gtk\t2.44.2-1~deb12u1\t2.44.3-1~deb12u1": two}), _kb(_vuln("6666666", "CVE-1")), FakeGrid())
-        (carries,) = _edges(result, neutral.CARRIES)
-        assert carries["from_ref"] == "h1001" and "from_key" not in carries
+        carriers = sorted(e["from_key"]["key"]["name"] for e in _edges(result, neutral.CARRIES))
+        assert carriers == ["libjavascriptcoregtk-4.1-0", "webkit2gtk"]
+        assert not [e for e in _edges(result, neutral.CARRIES) if "from_ref" in e]  # no host edge beside them
         (concerns,) = _edges(result, neutral.CONCERNS)
-        assert concerns["properties"] == {}  # no single package, so no single fixed version
+        assert concerns["properties"] == {"fixed_versions": ["2.44.3-1~deb12u1"]}
+
+    @pytest.mark.spec("req-qualys-neutral-3")
+    def test_carriers_that_disagree_give_no_fix(self) -> None:
+        two = "webkit2gtk\t2.44.2-1~deb12u1\t2.44.3-1~deb12u1\nlibjavascriptcoregtk-4.1-0\t2.44.2-1~deb12u1\t2.44.4-1~deb12u1"
+        result = decompose(_run(), _pages(**{"webkit2gtk\t2.44.2-1~deb12u1\t2.44.3-1~deb12u1": two}), _kb(_vuln("6666666", "CVE-1")), FakeGrid())
+        assert len(_edges(result, neutral.CARRIES)) == 2
+        (concerns,) = _edges(result, neutral.CONCERNS)
+        assert concerns["properties"] == {}  # no one version is chosen
+
+    @pytest.mark.spec("req-qualys-neutral-3")
+    def test_a_carrier_with_no_required_version_gives_no_fix(self) -> None:
+        two = "webkit2gtk\t2.44.2-1~deb12u1\t2.44.3-1~deb12u1\nlibjavascriptcoregtk-4.1-0\t2.44.2-1~deb12u1\t"
+        result = decompose(_run(), _pages(**{"webkit2gtk\t2.44.2-1~deb12u1\t2.44.3-1~deb12u1": two}), _kb(_vuln("6666666", "CVE-1")), FakeGrid())
+        (concerns,) = _edges(result, neutral.CONCERNS)
+        assert concerns["properties"] == {}
+
+    @pytest.mark.spec("req-qualys-neutral-8")
+    def test_the_finding_source_is_the_pinned_literal(self) -> None:
+        # Written out, not read from neutral.SOURCE: the finding's natural key is built from these bytes.
+        assert neutral.SOURCE == "qualys"
+        (finding,) = _of(decompose(_run(), _pages(), _kb(_vuln("6666666", "CVE-1")), FakeGrid()), neutral.FINDING_TYPE)
+        assert finding["node"]["source"] == "qualys"
 
     def test_no_package_means_the_host_carries(self) -> None:
         (carries,) = _edges(decompose(_run(), _pages(), _kb(_vuln("11827", "CVE-1")), FakeGrid()), neutral.CARRIES)

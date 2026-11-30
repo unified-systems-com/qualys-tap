@@ -15,6 +15,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
+from tap_plugin.qualys.parsers.package_table import package_version, without_arch
+
 SOURCE = "qualys"
 FINDING_TYPE = "compliance_core__compliance_finding"
 VULNERABILITY_TYPE = "compliance_core__compliance_vulnerability"
@@ -99,10 +101,14 @@ def package_key(observation: dict[str, Any]) -> tuple[str, str, str] | None:
     """The computing_core package an observation names, only where the parser was sure and the key fits (-1)."""
     if observation.get("mapping_unambiguous") is not True:
         return None
-    parts = (observation.get("ecosystem"), observation.get("name"), observation.get("installed_version"))
+    ecosystem, name, installed = observation.get("ecosystem"), observation.get("name"), observation.get("installed_version")
+    # The raw installed version stays on the observation as evidence; the package is keyed by computing_core's
+    # spelling of it, an RPM's architecture token removed (req-qualys-parsers-6).
+    version = package_version(ecosystem, installed) if isinstance(ecosystem, str) and isinstance(installed, str) else None
+    parts = (ecosystem, name, version)
     if not all(isinstance(p, str) and p for p in parts):
         return None
-    return parts if package_fits(parts) else None  # type: ignore[return-value]
+    return parts if package_fits(parts) else None  # type: ignore[return-value,arg-type]
 
 
 def package_ref(key: tuple[str, str, str]) -> dict[str, Any]:
@@ -150,7 +156,8 @@ class Group:
                 key = package_key(observation)
                 if key is not None:
                     required = observation.get("required_version")
-                    versions.setdefault(key, set()).update([required] if isinstance(required, str) and required else [])
+                    required = without_arch(key[0], required) if isinstance(required, str) else None
+                    versions.setdefault(key, set()).update([required] if required else [])
         return {key: (next(iter(found)) if len(found) == 1 else None) for key, found in versions.items()}
 
     def carrier(self) -> tuple[str, str, str] | None:

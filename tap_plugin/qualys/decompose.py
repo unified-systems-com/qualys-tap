@@ -485,7 +485,7 @@ def _neutral(key: str, grid: GridView, result: Result, run_detections: dict[str,
                 wanted.add(package)
                 result.edges.append(edge_to_key(f"e-pkg-{d.ref}-{len(result.edges)}", neutral.FOUND_IN_PACKAGE, d.ref, neutral.PACKAGE_TYPE, neutral.package_ref(package)["key"]))
                 result.count("package_links")
-    wanted.update(c for g in groups if (c := g.carrier()) is not None)
+    wanted.update(c for g in groups for c in g.carriers())
     package_dims = grid.default_dimensions(neutral.PACKAGE_TYPE)
     for package in sorted(wanted - grid.held_packages(wanted)):
         result.nodes.append(neutral.package_node(f"p:{'/'.join(package)}", package, package_dims))
@@ -503,15 +503,14 @@ def _neutral(key: str, grid: GridView, result: Result, run_detections: dict[str,
         for d in grp.detections:
             if d.ref is not None:
                 result.edges.append(edge(f"e-det-{d.ref}-{grp.cve}", neutral.DETAILS, d.ref, ref))
-        carrier = grp.carrier()
-        if carrier is None:
-            carries = edge(f"e-car-{ref}", neutral.CARRIES, f"h{grp.host_id}", ref)
-        else:
-            carries = {"entity": {"ref": f"e-car-{ref}", "entity_type": "edge", "name": neutral.CARRIES, "dimensions": {}},
-                       "edge": {"from_key": neutral.package_ref(carrier), "to_ref": ref, "edge_type": neutral.CARRIES, "properties": {}}}
-        result.edges.append(carries)
+        carriers = grp.carriers()
+        if not carriers:
+            result.edges.append(edge(f"e-car-{ref}", neutral.CARRIES, f"h{grp.host_id}", ref))
+        for number, carrier in enumerate(carriers):
+            result.edges.append({"entity": {"ref": f"e-car-{ref}-{number}", "entity_type": "edge", "name": neutral.CARRIES, "dimensions": {}},
+                                 "edge": {"from_key": neutral.package_ref(carrier), "to_ref": ref, "edge_type": neutral.CARRIES, "properties": {}}})
         concerns = edge_to_key(f"e-con-{ref}", neutral.CONCERNS, ref, neutral.VULNERABILITY_TYPE, {"vuln_id": grp.cve})
-        required = grp.packages().get(carrier) if carrier is not None else None
+        required = grp.fixed_version() if carriers else None
         if required:
             concerns["edge"]["properties"] = {"fixed_versions": [required]}
         result.edges.append(concerns)

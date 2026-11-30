@@ -17,6 +17,10 @@ from typing import Any
 
 from tap_plugin.qualys.parsers.package_table import package_version, without_arch
 
+# LOAD-BEARING (req-qualys-neutral-8): the neutral finding's ``source``, and half of its natural key with
+# ``source_key``. Changing it leaves every finding already on the grid under the old value and mints a second
+# finding per host and CVE under the new one; a consumer filtering by scanner loses Qualys's. Change it only
+# through a spec change and a breaking release that names it; test_qualys_neutral.py pins the literal.
 SOURCE = "qualys"
 FINDING_TYPE = "compliance_core__compliance_finding"
 VULNERABILITY_TYPE = "compliance_core__compliance_vulnerability"
@@ -160,13 +164,22 @@ class Group:
                     versions.setdefault(key, set()).update([required] if required else [])
         return {key: (next(iter(found)) if len(found) == 1 else None) for key, found in versions.items()}
 
-    def carrier(self) -> tuple[str, str, str] | None:
-        """The one package carrying the finding; None means the host carries it (ruled Q7b, req-qualys-neutral-3).
+    def carriers(self) -> list[tuple[str, str, str]]:
+        """Every package parsers resolved for the finding, sorted; empty means the host carries it (req-qualys-neutral-3).
 
-        Several packages carry no single answer, so none is chosen.
+        Ruled 2026-11-29 (Q57a, replacing Q7b): several binary packages built from one source (``kernel``,
+        ``kernel-tools``) each carry the finding, so the components to update are named rather than collapsed to
+        the host.
         """
-        packages = self.packages()
-        return next(iter(packages)) if len(packages) == 1 else None
+        return sorted(self.packages())
+
+    def fixed_version(self) -> str | None:
+        """The one required version every carrying package's rows give, or None.
+
+        A package whose rows give none, or carriers that disagree, leave no single fix: none is chosen.
+        """
+        found = set(self.packages().values())
+        return next(iter(found)) if len(found) == 1 and None not in found else None
 
 
 def group(detections_by_host: dict[str, list[Detection]], cves_by_qid: dict[str, list[str]]) -> list[Group]:

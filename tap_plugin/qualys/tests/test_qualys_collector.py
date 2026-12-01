@@ -21,6 +21,8 @@ import tap_plugin.computing_core.models  # noqa: F401 — trigger model registra
 import tap_plugin.qualys.models  # noqa: F401 — trigger model registration
 from requests.adapters import HTTPAdapter
 
+from tap_cares.run_context import CollectionContext
+from tap_cares.run_report import seal
 from tap_grid.grift.importer import grift_import
 from tap_plugin.qualys import live
 from tap_plugin.qualys.client import (
@@ -119,19 +121,31 @@ def _collector(monkeypatch: pytest.MonkeyPatch, router: Router) -> QualysCollect
         return ReadOnlyClient(api_host, username, password, ca_bundle=ca_bundle, adapter=router, sleep=lambda s: None)
 
     monkeypatch.setattr(qualys_collector, "client_factory", factory)
-    collector = QualysCollector(runconfig.config())
+    config = runconfig.config()
+    collector = QualysCollector(config)
+    # Core's own context, as a run gets it; `collector.run()` runs against it and the test reads it afterwards.
+    collector.ctx = CollectionContext(config, collector_class=QualysCollector, registry_key="qualys")
 
     def submit(doc: dict[str, Any]) -> Any:
         imported = grift_import(doc)
         assert not imported.errors, imported.errors
         return imported
 
-    monkeypatch.setattr(collector, "submit_grift", submit)
+    monkeypatch.setattr(collector.ctx, "submit_grift", submit)
+    monkeypatch.setattr(collector, "run", lambda: QualysCollector.run(collector, collector.ctx))
+    return collector
+
+
+def _bare(config: Any) -> QualysCollector:
+    """A collector with no transport seam, run against core's context like _collector's."""
+    collector = QualysCollector(config)
+    collector.ctx = CollectionContext(config, collector_class=QualysCollector, registry_key="qualys")
+    collector.run = lambda: QualysCollector.run(collector, collector.ctx)  # type: ignore[method-assign]
     return collector
 
 
 def _codes(collector: QualysCollector, level: str) -> list[str]:
-    return [e.get("message_code") for e in collector.results[level]]
+    return [e.get("message_code") for e in collector.ctx.report.entries(level)]
 
 
 def _run_row() -> QualysScanRun:
@@ -157,7 +171,7 @@ class TestFirstRun:
         # containment edge, it derives no retirement candidate, so host withdrawal stays qualys's own.
         collector = _collector(monkeypatch, Router())
         collector.run()
-        (surface,) = collector._surfaces
+        (surface,) = collector.ctx.surfaces
         assert (surface["relation"], surface["subject"], surface["edge_type"]) == ("subscription.host_detections", KEY, None)
         assert surface["enumeration_complete"] is True and surface["admitted"] is True and surface["filter"] is None
         assert surface["applied_batches"] and len(surface["applied_batches"]) == len(set(surface["applied_batches"]))
@@ -166,7 +180,7 @@ class TestFirstRun:
         from tap_grid.batch import create_batch
         from tap_grid.completeness import record_completeness
 
-        recorded = record_completeness(create_batch("lifecycle"), collector._surfaces, produced_batches=surface["applied_batches"])
+        recorded = record_completeness(create_batch("lifecycle"), collector.ctx.surfaces, produced_batches=surface["applied_batches"])
         (stored,) = recorded["surfaces"]
         assert stored["applied"] is True and stored["edge_type"] is None
 
@@ -269,6 +283,46 @@ class TestWatermarkHeld:
         assert QualysSubscription.objects.get(subscription_key=KEY).watermark is None
 
 
+def _sealed(collector: QualysCollector, *, raised: bool = False) -> Any:
+    return seal(collector.ctx.report, raised=raised, raised_kind="QualysCollectorError" if raised else "")
+
+
+@pytest.mark.django_db
+class TestRunReport:
+    """The one scope, the subscription, and the conclusion core seals from it (req-qualys-run-report)."""
+
+    @pytest.mark.spec("req-qualys-run-report-1")
+    def test_a_whole_read_ends_its_subscription_complete(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
+        collector = _collector(monkeypatch, Router())
+        collector.run()
+        sealed = _sealed(collector)
+        assert sealed.valid and sealed.conclusion == "complete", sealed.notes
+        assert sealed.report["scopes"] == [{"kind": "subscription", "key": KEY, "status": "complete"}]
+        assert collector.ctx.report.summary.startswith("qualys:") and sealed.report["counts"]["component"]["hosts"] == 2
+
+    @pytest.mark.spec("req-qualys-run-report-2")
+    def test_a_walk_that_stopped_short_ends_it_partial(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
+        collector = _collector(monkeypatch, Router(page2=(500, b"oops", {})))
+        collector.run()
+        sealed = _sealed(collector)
+        assert (sealed.conclusion, sealed.report["scopes"][0]["reason"]) == ("partial", "walk_incomplete")
+
+    @pytest.mark.spec("req-qualys-run-report-2")
+    def test_a_failed_probe_ends_it_failed(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
+        collector = _collector(monkeypatch, Router(probe=(401, b"<SIMPLE_RETURN/>", {})))
+        with pytest.raises(QualysCollectorError):
+            collector.run()
+        sealed = _sealed(collector, raised=True)
+        assert sealed.conclusion == "failed" and sealed.report["scopes"][0]["reason"] == "probe_failed"
+
+    @pytest.mark.spec("req-qualys-run-report-2")
+    def test_a_configuration_that_cannot_be_used_declares_no_scope_and_fails(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        collector = _bare(runconfig.config(secret_ref=""))
+        with pytest.raises(QualysCollectorError):
+            collector.run()
+        assert collector.ctx.report.declared == "none" and _sealed(collector, raised=True).conclusion == "failed"
+
+
 @pytest.mark.django_db
 class TestProbe:
     @pytest.mark.parametrize("answer", [(401, b"<SIMPLE_RETURN/>", {}), (200, b"<SIMPLE_RETURN><RESPONSE><CODE>2000</CODE></RESPONSE></SIMPLE_RETURN>", {}), (400, b"bad scope", {})])
@@ -279,7 +333,7 @@ class TestProbe:
             collector.run()
         assert "PROBE_FAILED" in _codes(collector, "error") and len(router.seen) == 1
         assert not QualysSubscription.objects.exists() and not QualysScanRun.objects.exists()
-        assert PASSWORD not in json.dumps(collector.results)
+        assert PASSWORD not in json.dumps([collector.ctx.report.entries(level) for level in ("info", "warn", "error")])
 
     def test_end_of_support_text_is_recorded(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
         eos = _without_warning(_fixture("hld-ec2-assembled.xml")).replace(
@@ -311,7 +365,7 @@ class TestReviewRound1:
             collector.run()
         assert "SUBSCRIPTION_FAILED" in _codes(collector, "error")
         assert not QualysSubscription.objects.filter(subscription_key=KEY).exists()
-        assert PASSWORD not in json.dumps(collector.results)
+        assert PASSWORD not in json.dumps([collector.ctx.report.entries(level) for level in ("info", "warn", "error")])
 
     def test_an_onward_link_with_no_id_min_stops_the_walk(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
         page = _fixture("hld-ec2-assembled.xml").replace(b"&id_min=1002", b"&something=else")
@@ -374,13 +428,13 @@ class TestCredentials:
         with pytest.raises(QualysCollectorError):
             collector.run()
         assert "NOT_CONFIGURED" in _codes(collector, "error") and not router.seen
-        assert PASSWORD not in json.dumps(collector.results)
+        assert PASSWORD not in json.dumps([collector.ctx.report.entries(level) for level in ("info", "warn", "error")])
 
     @pytest.mark.spec("req-qualys-run-configuration-4")
     def test_a_configuration_with_no_secret_ref_fails_the_run(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
         router = Router()
         monkeypatch.setattr(qualys_collector, "client_factory", lambda *a, **k: ReadOnlyClient(*a, adapter=router, **k))
-        collector = QualysCollector(runconfig.config(secret_ref=""))
+        collector = _bare(runconfig.config(secret_ref=""))
         with pytest.raises(QualysCollectorError, match="names no secret_ref"):
             collector.run()
         assert not router.seen
@@ -393,7 +447,7 @@ class TestCredentials:
         with pytest.raises(QualysCollectorError):
             collector.run()
         assert "NOT_CONFIGURED" in _codes(collector, "error") and not router.seen
-        assert PASSWORD not in json.dumps(collector.results) and PASSWORD not in str(collector.summary)
+        assert PASSWORD not in json.dumps([collector.ctx.report.entries(level) for level in ("info", "warn", "error")]) and PASSWORD not in collector.ctx.report.summary
 
     def test_an_envelope_of_another_kind_is_refused(self, monkeypatch: pytest.MonkeyPatch) -> None:
         runconfig.install(monkeypatch, {"api_host": HOST, "username": "acme_ro", "password": PASSWORD}, kind="github_pat")
@@ -407,7 +461,7 @@ class TestCredentials:
         monkeypatch.setattr(qualys_collector, "client_factory", lambda *a, **k: ReadOnlyClient(*a, adapter=router, **k))
         settings = dict(runconfig.config().settings)
         del settings["networks"]  # a setting left out is never defaulted (explicit over silent)
-        collector = QualysCollector(runconfig.config(settings=settings))
+        collector = _bare(runconfig.config(settings=settings))
         with pytest.raises(QualysCollectorError, match="settings do not match"):
             collector.run()
         assert "NOT_CONFIGURED" in _codes(collector, "error") and not router.seen
@@ -417,15 +471,15 @@ class TestCredentials:
         settings["sources"] = dict.fromkeys(settings["sources"], False)
         _collector(monkeypatch, Router())  # the transport seam, so nothing could reach a socket
         with pytest.raises(QualysCollectorError, match="nothing to read"):
-            QualysCollector(runconfig.config(settings=settings)).run()
+            _bare(runconfig.config(settings=settings)).run()
 
     def test_a_probe_failure_records_no_response_text(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
         odd = b"<HOST_LIST_VM_DETECTION_OUTPUT><RESPONSE><DATETIME>x</DATETIME><HOST_LIST><HOST><DETECTION_LIST><DETECTION><QID>1</QID><TYPE>" + PASSWORD.encode() + b"</TYPE></DETECTION></DETECTION_LIST></HOST></HOST_LIST></RESPONSE></HOST_LIST_VM_DETECTION_OUTPUT>"
         collector = _collector(monkeypatch, Router(probe=(200, odd, {})))
         with pytest.raises(QualysCollectorError):
             collector.run()
-        assert PASSWORD not in json.dumps(collector.results)
-        assert "not a detection document" in json.dumps(collector.results)
+        assert PASSWORD not in json.dumps([collector.ctx.report.entries(level) for level in ("info", "warn", "error")])
+        assert "not a detection document" in json.dumps([collector.ctx.report.entries(level) for level in ("info", "warn", "error")])
 
     def test_self_test_passes_a_usable_configuration(self, secrets) -> None:
         result = QualysCollector.self_test(runconfig.config())
@@ -464,10 +518,10 @@ class TestAccount:
         monkeypatch.setattr(run_record, "previous_account_identity", lambda config: None)
         collector = _collector(monkeypatch, PoweredBy())
         submitted: list[str | None] = []
-        real = collector.submit_grift
-        monkeypatch.setattr(collector, "submit_grift", lambda doc: (submitted.append(collector._account_identity), real(doc))[1])
+        real = collector.ctx.submit_grift
+        monkeypatch.setattr(collector.ctx, "submit_grift", lambda doc: (submitted.append(collector.ctx.account_identity), real(doc))[1])
         collector.run()
-        assert collector._account_identity == f"powered_by:USPOD1:{SUB_UUID}"
+        assert collector.ctx.account_identity == f"powered_by:USPOD1:{SUB_UUID}"
         assert submitted and set(submitted) == {f"powered_by:USPOD1:{SUB_UUID}"}
         assert "ACCOUNT_CONFIRMED" in _codes(collector, "info")
 
@@ -483,7 +537,7 @@ class TestAccount:
     def test_no_header_reads_on_and_says_the_account_is_unconfirmed(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
         collector = _collector(monkeypatch, Router())
         collector.run()
-        assert "ACCOUNT_UNCONFIRMED" in _codes(collector, "warn") and collector._account_identity is None
+        assert "ACCOUNT_UNCONFIRMED" in _codes(collector, "warn") and collector.ctx.account_identity is None
         assert QualysScanRun.objects.filter(subscription_key=KEY).exists()
 
     def test_a_header_of_another_shape_is_not_an_identity(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -548,10 +602,10 @@ class TestAccountFromTheGatewayToken:
         router = Gateway()
         collector = self._collector(monkeypatch, router)
         submitted: list[str | None] = []
-        real = collector.submit_grift
-        monkeypatch.setattr(collector, "submit_grift", lambda doc: (submitted.append(collector._account_identity), real(doc))[1])
+        real = collector.ctx.submit_grift
+        monkeypatch.setattr(collector.ctx, "submit_grift", lambda doc: (submitted.append(collector.ctx.account_identity), real(doc))[1])
         collector.run()
-        assert collector._account_identity == f"gateway_token:{CUSTOMER}"
+        assert collector.ctx.account_identity == f"gateway_token:{CUSTOMER}"
         assert submitted and set(submitted) == {f"gateway_token:{CUSTOMER}"}
         # The header is there too, and is not consulted: the source is the configuration's, never a precedence.
         assert "ACCOUNT_CONFIRMED" in _codes(collector, "info")
@@ -584,16 +638,16 @@ class TestAccountFromTheGatewayToken:
     def test_no_customer_reads_on_unconfirmed_and_leaks_nothing(self, gateway_config, monkeypatch: pytest.MonkeyPatch, answer: tuple[int, bytes]) -> None:
         collector = self._collector(monkeypatch, Gateway(answer))
         collector.run()
-        assert "ACCOUNT_UNCONFIRMED" in _codes(collector, "warn") and collector._account_identity is None
+        assert "ACCOUNT_UNCONFIRMED" in _codes(collector, "warn") and collector.ctx.account_identity is None
         assert QualysScanRun.objects.filter(subscription_key=KEY).exists()
-        recorded = json.dumps(collector.results, default=str)
+        recorded = json.dumps([collector.ctx.report.entries(level) for level in ("info", "warn", "error")], default=str)
         assert CUSTOMER not in recorded and PASSWORD not in recorded and TOKEN.decode() not in recorded
 
     @pytest.mark.spec("req-qualys-account-token-4")
     def test_an_unconfirmed_token_names_its_claims_and_not_their_values(self, gateway_config, monkeypatch: pytest.MonkeyPatch) -> None:
         collector = self._collector(monkeypatch, Gateway((200, _jwt({"sub": CUSTOMER, "userName": "acme_ro"}))))
         collector.run()
-        (warn,) = [e for e in collector.results["warn"] if e.get("message_code") == "ACCOUNT_UNCONFIRMED"]
+        (warn,) = [e for e in collector.ctx.report.entries("warn") if e.get("message_code") == "ACCOUNT_UNCONFIRMED"]
         assert warn["message_data"]["claims"] == ["sub", "userName"]
         assert CUSTOMER not in json.dumps(warn) and "acme_ro" not in json.dumps(warn)
 
@@ -610,7 +664,7 @@ def test_a_configuration_without_an_account_check_says_so_and_sends_no_login(mon
     monkeypatch.setattr(qualys_collector, "gateway_factory", _refuse_gateway)
     collector = _collector(monkeypatch, PoweredBy())
     collector.run()
-    assert "ACCOUNT_NOT_CHECKED" in _codes(collector, "info") and collector._account_identity is None
+    assert "ACCOUNT_NOT_CHECKED" in _codes(collector, "info") and collector.ctx.account_identity is None
     assert "ACCOUNT_UNCONFIRMED" not in _codes(collector, "warn")
 
 
@@ -708,7 +762,7 @@ class TestNetworkErrorsKeepWhatWasRead:
         with pytest.raises(QualysCollectorError):
             collector.run()
         assert "PROBE_FAILED" in _codes(collector, "error") and "SUBSCRIPTION_FAILED" not in _codes(collector, "error")
-        assert "203.0.113.9" not in json.dumps(collector.results)  # a fixed message, never the exception's text
+        assert "203.0.113.9" not in json.dumps([collector.ctx.report.entries(level) for level in ("info", "warn", "error")])  # a fixed message, never the exception's text
         assert not QualysScanRun.objects.exists()
 
 
@@ -752,5 +806,5 @@ class TestEmptyBodyIsMissingEvidence:
         collector = _collector(monkeypatch, Router(probe=(200, b"", {})))
         with pytest.raises(QualysCollectorError):
             collector.run()
-        assert any("empty" in e.get("message", "") for e in collector.results["error"])
+        assert any("empty" in e.get("message", "") for e in collector.ctx.report.entries("error"))
         assert not QualysScanRun.objects.exists()

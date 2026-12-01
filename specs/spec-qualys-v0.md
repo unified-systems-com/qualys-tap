@@ -88,6 +88,7 @@ Eight consequences shape v0:
 | req-qualys-fips | [FIPS Posture](#fips-posture) | In Development | `requests` over the system OpenSSL and pure-Python `defusedxml`, declared in `[fips]` |
 | req-qualys-tags | [Asset Tags](#asset-tags) | In Development | Every tag the credential can see, from the tag search, as a node keyed by tag id, linked to its subscription and its children; a complete list withdraws a tag it lacks |
 | req-qualys-sources | [Source Switches](#source-switches) | In Development | Detections, the knowledge base, tags and host assets each declared on or off in the run configuration; a source switched off is recorded as not read, never as empty |
+| req-qualys-run-report | [The Run Report](#the-run-report) | In Development | A run declares one scope, the subscription, and ends it complete only when everything switched on was read whole; partial or failed name the reason; reported only through core's run context |
 | req-qualys-host-assets | [Host Inventory](#host-inventory) | In Development | Opt-in: each read host's interfaces, open ports and software from the Asset Management host asset search, kept on the host as returned; ENIs minted with the AWS integration |
 | req-qualys-chunked-write | [Chunked Write](#chunked-write) | In Development | A run is written as bounded batches, each its own transaction, opening first and a seal last, so a big run cannot exhaust Postgres's lock table and a failure never moves the watermark |
 | req-qualys-event-time | [Event Time](#event-time) | In Development | Each model's event time declared for core's `req-grid-entity-event-time`: a detection's first found time, a QID's published time, none for the rest |
@@ -1059,6 +1060,29 @@ A source switched off is listed on every run in `scopes_not_read` as `{scope: <s
 | req-qualys-sources-1 | Declared, Recorded When Off | Proposed | Settings that leave a source out are refused; a source set false sends none of its requests and is listed on the run as switched off; every source off is refused. | `test_qualys_tags.py::TestSourceSwitches`. |
 | req-qualys-sources-2 | Detections Off Changes No Host | Proposed | With detections off the run sends only the probe to host detection and none to the knowledge base, is `narrower`, leaves the watermark, and withdraws no host. | `TestSourceSwitches.test_detections_off_reads_the_probe_only_and_changes_no_host`. |
 | req-qualys-sources-3 | Knowledge Base Off Leaves QIDs Unobserved | Proposed | With the knowledge base off no knowledge-base request is sent and a new QID's `kb_returned` is null. | `TestSourceSwitches.test_knowledgebase_off_leaves_new_qids_unobserved`. |
+
+### The Run Report
+
+RID: `req-qualys-run-report`
+
+Status: `In Development`
+
+Core gives each run a context and reads only what the run reports through it (`req-tap-cares-run-report`, `req-tap-cares-run-conclusion`); the run's conclusion follows from the scopes it declared. A qualys run reads one subscription, so it declares one scope, `Scope("subscription", <subscription key>)`, as soon as the configuration resolves.
+
+#### Implementation
+
+- `complete`: the read wrote, and everything switched on was read whole. A source switched off, a narrower or windowed read and an unconfirmed account are what the configuration asked for or a fact about the account, not a missing read, so none of them makes the scope partial.
+- `partial`, with the first reason that applies: `walk_incomplete` (the detection walk stopped before its end), `detection_pages_not_read` (a page was not read, or not read whole), `tags_incomplete`, `host_assets_not_read`. What was read is written, as before.
+- `failed`: `probe_failed`, `newer_read_held` (a newer read landed during the run, so nothing was written), `read_failed` (the read raised), or `nothing_written`. The run still raises, so core records it failed with the diagnostics it already holds.
+- A configuration that cannot be used names no subscription, so the run declares no scope, records `NOT_CONFIGURED` and raises.
+- The run's counters are the report's component counts, its summary line is the report's summary, and every diagnostic goes through `ctx.report`; batches go through `ctx.submit_grift`, the account through `ctx.confirm_account` and the detection listing through `ctx.record_surface` (`req-qualys-states-7`).
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-qualys-run-report-1 | One Scope, Complete When Whole | Proposed | A whole read declares the one subscription scope and ends it `complete`; core seals the report valid and concluded `complete`, with the summary and the counters. | `test_qualys_collector.py::TestRunReport`. |
+| req-qualys-run-report-2 | Partial And Failed Name Their Reason | Proposed | A walk that stopped short ends the scope `partial` (`walk_incomplete`); a failed probe ends it `failed` (`probe_failed`); a configuration that cannot be used declares no scope and the run fails. | `TestRunReport`. Cut-over to core's run report (tap `session/hard-things-runjob`, George Q108/Q113, 2026-12-01). |
 
 ### v0 Non-Goals
 ----

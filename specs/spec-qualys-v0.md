@@ -1073,7 +1073,7 @@ Core gives each run a context and reads only what the run reports through it (`r
 
 - `complete`: the read wrote, and everything switched on was read whole. A source switched off, a narrower or windowed read and an unconfirmed account are what the configuration asked for or a fact about the account, not a missing read, so none of them makes the scope partial.
 - `partial`, with the first reason that applies: `walk_incomplete` (the detection walk stopped before its end), `detection_pages_not_read` (a page was not read, or not read whole), `tags_incomplete`, `host_assets_not_read`. What was read is written, as before.
-- `failed`: `probe_failed`, `newer_read_held` (a newer read landed during the run, so nothing was written), `read_failed` (the read raised), or `nothing_written`. The run still raises, so core records it failed with the diagnostics it already holds.
+- `failed`: `probe_failed`, `newer_read_held` (a newer read landed during the run, so nothing was written), or `read_failed` (the read raised). The run still raises, so core records it failed with the diagnostics it already holds.
 - A configuration that cannot be used names no subscription, so the run declares no scope, records `NOT_CONFIGURED` and raises.
 - The run's counters are the report's component counts, its summary line is the report's summary, and every diagnostic goes through `ctx.report`; batches go through `ctx.submit_grift`, the account through `ctx.confirm_account` and the detection listing through `ctx.record_surface` (`req-qualys-states-7`).
 

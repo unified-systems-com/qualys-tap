@@ -214,7 +214,7 @@ class QualysCollector(CollectorBase):
         if not line:
             ctx.report.set_summary("The subscription could not be written.")
             ctx.report.error(_SITE_NOTHING_WRITTEN, "NOTHING_WRITTEN", ctx.report.summary)
-            ctx.report.scope_done(scope, "failed", reason=partial or "nothing_written")
+            ctx.report.scope_done(scope, "failed", reason=partial)  # every None return names its reason; a missing one fails loudly
             raise QualysCollectorError(ctx.report.summary)
         if partial:
             ctx.report.scope_done(scope, "partial", reason=partial)

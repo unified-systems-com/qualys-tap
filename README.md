@@ -40,6 +40,14 @@ scripts/spawn-session.sh <label> --from 'git+https://github.com/unified-systems-
 
 The in-package `ci` record (`tap_plugin/qualys/boot/ci.boot.json`) installs exactly the plugins this one depends on: `computing_core`, `compliance_core` and `aws_core`. Run the tests in that stack with `pytest --pyargs tap_plugin.qualys`.
 
+## Upgrading to the run report
+
+This release reports each run through core's run report, so it needs TAP 0.6.4 or later.
+
+- A run declares one scope, the configured subscription. It ends `complete` when everything switched on was read whole, `partial` when a read stopped short (the detection walk, a detection page, the tag list or the host assets), and `failed` when nothing could be written. Each non-complete outcome records its reason.
+- A run that used to finish with warnings because a read stopped short now concludes partial.
+- Nothing about configurations, secrets or the grid changes, and no migration runs.
+
 ## Upgrading to v0.17.0
 
 Every run configuration's `integrations` declares a new setting, so edit each one before upgrading. A configuration without it is marked invalid when a run starts, naming the setting, and is left as it is until you edit it.

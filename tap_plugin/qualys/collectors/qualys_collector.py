@@ -25,6 +25,8 @@ from typing import Any, ClassVar
 
 from tap_cares.collectors import CeilingExceeded, CollectorBase, CollectorConfig, run_with_ceiling
 from tap_cares.collectors.readiness import CollectorReadinessStatus, CollectorSelfTestResult, check_fail, check_pass
+from tap_cares.run_context import CollectionContext
+from tap_cares.run_report import Scope
 from tap_cares.run_record import AccountMismatchError
 from tap_cares.secrets.models import SecretRef
 from tap_cares.secrets.registry import resolve_secret
@@ -102,6 +104,23 @@ def _surface_filter(scope: dict[str, Any], window_start: datetime | None) -> str
     return "&".join(f"{k}={v}" for k, v in sorted(params.items())) or None
 
 
+def _not_whole(got: Any, result: Any) -> str:
+    """Why a written read is not the whole of what was switched on, as a reason code, or "" when it is.
+
+    A source switched off, a narrower or windowed read, and an unconfirmed account are what the configuration asked
+    for or a fact about the account, not missing reads, so none of them makes the scope partial."""
+    if "detections" not in got.switched_off:
+        if not got.walk_complete:
+            return "walk_incomplete"
+        if got.detection_pages_not_read or result.partly_read_pages:
+            return "detection_pages_not_read"
+    if got.tags is not None and not got.tags.complete:
+        return "tags_incomplete"
+    if got.host_assets is not None and got.host_assets.not_read:
+        return "host_assets_not_read"
+    return ""
+
+
 class QualysCollector(CollectorBase):
     """Read host detections and their knowledge-base records from one configured Qualys subscription."""
 
@@ -138,7 +157,7 @@ class QualysCollector(CollectorBase):
             summary="The configuration is usable.",
         )
 
-    def _record_detection_surface(self, subscription: Subscription, got: Any, result: Any, started: datetime, written: list[str]) -> None:
+    def _record_detection_surface(self, ctx: CollectionContext, subscription: Subscription, got: Any, result: Any, started: datetime, written: list[str]) -> None:
         """The run's completeness statement for the detection listing (req-qualys-reconcile, ruled Q59).
 
         Core applies the run's edge-authority claims, such as a finding's changed carriers, only in the reconcile
@@ -154,7 +173,7 @@ class QualysCollector(CollectorBase):
         admitted = not result.partly_read_pages and not got.detection_pages_not_read
         if not admitted:
             reasons["admitted"] = "partly_read: a detection page was not read whole"
-        self.record_surface(
+        ctx.record_surface(
             relation="subscription.host_detections",
             subject=subscription.key,
             edge_type=None,
@@ -171,35 +190,45 @@ class QualysCollector(CollectorBase):
             reasons=reasons,
         )
 
-    def run(self) -> None:
-        self.record_info(_SITE_RUN_STARTED, "RUN_STARTED", "Qualys collection started.")
-        self.declare_no_surfaces()
+    def run(self, ctx: CollectionContext) -> None:
+        """One scope, the configured subscription; it ends complete only when everything switched on was read whole."""
+        ctx.report.info(_SITE_RUN_STARTED, "RUN_STARTED", "Qualys collection started.")
+        ctx.declare_no_surfaces()
         try:
             credential, subscription = _resolve(self.config)
         except (CredentialError, SettingsError) as exc:
-            self.record_error(_SITE_NO_CREDENTIAL, "NOT_CONFIGURED", f"{exc}; nothing was read or written.", message_data={"credential": self.config.secret_ref})
+            ctx.report.declare_no_scopes()  # no subscription is known to declare
+            ctx.report.error(_SITE_NO_CREDENTIAL, "NOT_CONFIGURED", f"{exc}; nothing was read or written.", message_data={"credential": self.config.secret_ref})
             raise QualysCollectorError(str(exc)) from None
+        scope = Scope("subscription", subscription.key)
+        ctx.report.declare_scopes([scope])
         try:
-            line = self._collect(credential, subscription)
+            line, partial = self._collect(ctx, credential, subscription)
         except AccountMismatchError:
             raise  # core ends the run misconfigured (req-tap-cares-runconfig-credential-6)
         except Exception as exc:
             # The type only: an exception's text may carry what a response said, and nothing it carries is checked.
-            self.record_error(_SITE_SUBSCRIPTION_FAILED, "SUBSCRIPTION_FAILED", f"{credential.qualified}: the read failed ({type(exc).__name__}); nothing more was written.", message_data={"credential": credential.qualified})
+            ctx.report.error(_SITE_SUBSCRIPTION_FAILED, "SUBSCRIPTION_FAILED", f"{credential.qualified}: the read failed ({type(exc).__name__}); nothing more was written.", message_data={"credential": credential.qualified})
+            ctx.report.scope_done(scope, "failed", reason="read_failed")
             raise QualysCollectorError(f"{credential.qualified}: the read failed ({type(exc).__name__})") from None
         if not line:
-            self.summary = "The subscription could not be written."
-            self.record_error(_SITE_NOTHING_WRITTEN, "NOTHING_WRITTEN", self.summary)
-            raise QualysCollectorError(self.summary)
-        self.summary = line
-        self.record_info(_SITE_RUN_FINISHED, "RUN_FINISHED", self.summary)
+            ctx.report.set_summary("The subscription could not be written.")
+            ctx.report.error(_SITE_NOTHING_WRITTEN, "NOTHING_WRITTEN", ctx.report.summary)
+            ctx.report.scope_done(scope, "failed", reason=partial)  # every None return names its reason; a missing one fails loudly
+            raise QualysCollectorError(ctx.report.summary)
+        if partial:
+            ctx.report.scope_done(scope, "partial", reason=partial)
+        else:
+            ctx.report.scope_done(scope, "complete")
+        ctx.report.set_summary(line)
+        ctx.report.info(_SITE_RUN_FINISHED, "RUN_FINISHED", line)
 
-    def _confirm_account(self, credential: Credential, subscription: Subscription, client: Any) -> None:
+    def _confirm_account(self, ctx: CollectionContext, credential: Credential, subscription: Subscription, client: Any) -> None:
         """Confirm with core which account the credential reached, from the declared source, before any batch."""
         source = subscription.account_source
         data: dict[str, Any] = {"credential": credential.qualified, "source": source}
         if source == "none":
-            self.record_info(_SITE_ACCOUNT_NOT_CHECKED, "ACCOUNT_NOT_CHECKED", f"{credential.qualified}: the configuration declares no account check.", message_data=data)
+            ctx.report.info(_SITE_ACCOUNT_NOT_CHECKED, "ACCOUNT_NOT_CHECKED", f"{credential.qualified}: the configuration declares no account check.", message_data=data)
             return
         if source == "powered_by":
             value = account_identity(getattr(client, "powered_by", None))
@@ -207,7 +236,7 @@ class QualysCollector(CollectorBase):
         else:
             value, why = self._gateway_customer(credential, data)
         if value is None:
-            self.record_warn(
+            ctx.report.warn(
                 _SITE_ACCOUNT_UNCONFIRMED,
                 "ACCOUNT_UNCONFIRMED",
                 f"{credential.qualified}: {why}, so which account this credential reached is not confirmed.",
@@ -215,8 +244,8 @@ class QualysCollector(CollectorBase):
             )
             return
         identity = f"{source}:{value}"
-        self.confirm_account(identity)
-        self.record_info(_SITE_ACCOUNT_CONFIRMED, "ACCOUNT_CONFIRMED", f"{credential.qualified}: Qualys reported account {identity}.", message_data={**data, "account": identity})
+        ctx.confirm_account(identity)
+        ctx.report.info(_SITE_ACCOUNT_CONFIRMED, "ACCOUNT_CONFIRMED", f"{credential.qualified}: Qualys reported account {identity}.", message_data={**data, "account": identity})
 
     def _gateway_customer(self, credential: Credential, data: dict[str, Any]) -> tuple[str | None, str]:
         """The customerUuid the gateway login's token names, or None and why not; the token never leaves the client."""
@@ -239,7 +268,8 @@ class QualysCollector(CollectorBase):
             return None, "the gateway token carries no customerUuid claim of the expected shape"
         return claims.customer_uuid, ""
 
-    def _collect(self, credential: Credential, subscription: Subscription) -> str | None:
+    def _collect(self, ctx: CollectionContext, credential: Credential, subscription: Subscription) -> tuple[str | None, str]:
+        """The run's summary line, or None when nothing was written; and the reason code the scope is not whole, or ""."""
         started = datetime.now(UTC)
         grid = GridStore()
         the_plan = live.plan(grid.subscription(subscription.key), subscription.standing_scope, started)
@@ -248,14 +278,14 @@ class QualysCollector(CollectorBase):
         try:
             got = live.read(client, subscription.standing_scope, the_plan, bounded=_bounded, sources=subscription.sources)
         except live.ProbeFailed as exc:
-            self.record_error(_SITE_PROBE_FAILED, "PROBE_FAILED", f"{credential.qualified}: {exc}; nothing was written for it.", message_data={"credential": credential.qualified})
-            return None
-        self._confirm_account(credential, subscription, client)
+            ctx.report.error(_SITE_PROBE_FAILED, "PROBE_FAILED", f"{credential.qualified}: {exc}; nothing was written for it.", message_data={"credential": credential.qualified})
+            return None, "probe_failed"
+        self._confirm_account(ctx, credential, subscription, client)
         detections_on = "detections" not in got.switched_off
         if detections_on and not got.walk_complete:
-            self.record_warn(_SITE_WALK_INCOMPLETE, "WALK_INCOMPLETE", f"{credential.qualified}: the detection walk did not reach its end; what was read is written and the watermark stays.", message_data={"credential": credential.qualified})
+            ctx.report.warn(_SITE_WALK_INCOMPLETE, "WALK_INCOMPLETE", f"{credential.qualified}: the detection walk did not reach its end; what was read is written and the watermark stays.", message_data={"credential": credential.qualified})
         if got.tags is not None and not got.tags.complete:
-            self.record_warn(_SITE_TAGS_INCOMPLETE, "TAGS_INCOMPLETE", f"{credential.qualified}: the tag list did not reach its end; the tags read are written and none is withdrawn.", message_data={"credential": credential.qualified})
+            ctx.report.warn(_SITE_TAGS_INCOMPLETE, "TAGS_INCOMPLETE", f"{credential.qualified}: the tag list did not reach its end; the tags read are written and none is withdrawn.", message_data={"credential": credential.qualified})
         run = Run(
             api_host=credential.api_host,
             label=subscription.label,
@@ -293,22 +323,24 @@ class QualysCollector(CollectorBase):
             if newest is not None and newest > started:
                 # A file load or another run recorded a newer read while this one was reading: writing this older
                 # read now could reopen what that read showed fixed.
-                self.record_warn(_SITE_NEWER_READ, "NEWER_READ_HELD", f"{credential.qualified}: a newer read landed during this run; nothing was written for it.", message_data={"credential": credential.qualified})
-                return None
+                ctx.report.warn(_SITE_NEWER_READ, "NEWER_READ_HELD", f"{credential.qualified}: a newer read landed during this run; nothing was written for it.", message_data={"credential": credential.qualified})
+                return None, "newer_read_held"
             result = decompose(run, got.pages, got.kb_pages, GridStore())
             run_node = next(n for n in result.nodes if n["entity"]["ref"] == "run")
             run_node["node"]["finished_at"] = datetime.now(UTC).isoformat()
             # A rejected batch raises (the abort default), so a later batch, and the seal above all, is never sent.
             written: list[str] = []
             for doc in documents(result, run):
-                imported = self.submit_grift(doc)
+                imported = ctx.submit_grift(doc)
                 written.extend(str(b.batch_entity_id) for b in imported.imported_batches)
             if subscription.sources["detections"]:
-                self._record_detection_surface(subscription, got, result, started, written)
+                self._record_detection_surface(ctx, subscription, got, result, started, written)
         line = (f"{credential.qualified}: {result.read_kind} read, {len(got.pages)} page(s), {result.counters.get('hosts', 0)} host(s), "
                 f"{result.counters.get('detections', 0)} detection(s), {result.counters.get('neutral_findings', 0)} neutral finding(s), "
                 f"{result.counters.get('tags', 0)} tag(s); "
                 + (f"switched off: {', '.join(got.switched_off)}; " if got.switched_off else "")
                 + f"watermark {'advanced' if result.watermark_advanced else 'held'}")
-        self.record_info(_SITE_SUBSCRIPTION_WRITTEN, "SUBSCRIPTION_WRITTEN", line, message_data={"credential": credential.qualified, "counters": result.counters})
-        return line
+        ctx.report.info(_SITE_SUBSCRIPTION_WRITTEN, "SUBSCRIPTION_WRITTEN", line, message_data={"credential": credential.qualified, "counters": result.counters})
+        for name, n in sorted(result.counters.items()):
+            ctx.report.count(name, n)
+        return line, _not_whole(got, result)

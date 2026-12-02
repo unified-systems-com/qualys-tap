@@ -155,8 +155,8 @@ class TestTheCollectorWritesInParts:
         monkeypatch.setattr(decompose_module, "CHUNK_KEYS", 5)
         collector = _collector(monkeypatch, Router())
         sent: list[dict[str, Any]] = []
-        submit = collector.submit_grift
-        monkeypatch.setattr(collector, "submit_grift", lambda doc: sent.append(doc) or submit(doc))
+        submit = collector.ctx.submit_grift
+        monkeypatch.setattr(collector.ctx, "submit_grift", lambda doc: sent.append(doc) or submit(doc))
         collector.run()
         assert len(sent) > 4
         assert set(QualysHost.objects.filter(subscription_key=KEY).values_list("host_id", flat=True)) == {"1001", "524323"}
@@ -168,7 +168,7 @@ class TestTheCollectorWritesInParts:
     def test_a_part_that_fails_keeps_what_landed_and_never_seals(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811 — the imported fixture
         monkeypatch.setattr(decompose_module, "CHUNK_KEYS", 5)
         collector = _collector(monkeypatch, Router())
-        submit, count = collector.submit_grift, [0]
+        submit, count = collector.ctx.submit_grift, [0]
 
         def failing(doc: dict[str, Any]) -> Any:
             count[0] += 1
@@ -176,7 +176,7 @@ class TestTheCollectorWritesInParts:
                 raise RuntimeError("the grid refused this part")
             return submit(doc)
 
-        monkeypatch.setattr(collector, "submit_grift", failing)
+        monkeypatch.setattr(collector.ctx, "submit_grift", failing)
         # The collector records the subscription that failed and ends the run as one that wrote nothing whole.
         with pytest.raises(QualysCollectorError):
             collector.run()

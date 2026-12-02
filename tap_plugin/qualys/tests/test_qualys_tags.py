@@ -269,7 +269,7 @@ class TestTagsOnTheGrid:
         assert QualysHost.objects.filter(subscription_key=KEY).count() == 2
         assert not QualysTag.objects.filter(subscription_key=KEY).exists()
         assert QualysSubscription.objects.get(subscription_key=KEY).watermark is not None
-        assert "TAGS_INCOMPLETE" in [e.get("message_code") for e in collector.results["warn"]]
+        assert "TAGS_INCOMPLETE" in [e.get("message_code") for e in collector.ctx.report.entries("warn")]
 
 
 @pytest.mark.django_db

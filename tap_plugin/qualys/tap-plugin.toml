@@ -1,6 +1,6 @@
 manifest_version = "0"
 plugin_version = "0.17.1" # x-release-please-version
-requires_tap = ">=0.6.1"  # 0001_baseline depends on tap_grid 0001_baseline (core v0.6.0: the migration reset), the collector declares a run configuration (tap#308), and 0.6.1 scopes the FIPS opt-out gate to core (tap#1414), the release CI runs on
+requires_tap = ">=0.6.4"  # 0.6.4 carries the run report and its context, which the collector reports through (tap#1459); 0001_baseline depends on tap_grid 0001_baseline (core v0.6.0: the migration reset), the collector declares a run configuration (tap#308), and 0.6.1 scopes the FIPS opt-out gate to core (tap#1414), the release CI runs on
 slug = "qualys"
 name = "Qualys TAP"
 description = "Qualys VMDR host detections, from Cloud Agents and scanner appliances, the QID knowledge base behind them and the subscription's asset tags, read-only and held on the grid as Qualys returns them, linked to the AWS EC2 instances they concern."

@@ -19,8 +19,8 @@
         "source": {
           "type": "git",
           "url": "https://github.com/unified-systems-com/compliance-core-tap",
-          "rev": "v0.9.0",
-          "commit": "aed0e369300c99d3cacb22f7bd498ee5e9e15de6"
+          "rev": "v0.9.1",
+          "commit": "e7b30df7fc244888d8df07201c51ba1849b30cd0"
         }
       },
       {
@@ -29,8 +29,8 @@
         "source": {
           "type": "git",
           "url": "https://github.com/unified-systems-com/aws-core-tap",
-          "rev": "v0.10.2",
-          "commit": "6776bbfa9175ae42f8031ccfcf4718fcda6eaddc"
+          "rev": "v0.10.4",
+          "commit": "68b993eab4561a9551a647acfd7dd79199ba9bcf"
         }
       },
       {
@@ -39,8 +39,8 @@
         "source": {
           "type": "git",
           "url": "https://github.com/unified-systems-com/qualys-tap",
-          "rev": "v0.17.0",
-          "commit": "f4cda96ec7df5c1798e15c49db0f0ad72767c77f"
+          "rev": "v0.18.0",
+          "commit": "479975ec71040c6c9fb2616bee88fec4ca9604ba"
         }
       }
     ]

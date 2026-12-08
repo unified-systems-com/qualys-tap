@@ -17,7 +17,6 @@ is particular to a file:
 """
 
 import contextlib
-import re
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
@@ -25,6 +24,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import jsonschema
 from tap_plugin.qualys.archive import Archive, ArchiveRefused, open_archive, read_snapshot
 from tap_plugin.qualys.contract import drift
 from tap_plugin.qualys.credential import credential_schema
@@ -110,7 +110,7 @@ def load_archive(
     except ValueError as exc:
         raise LoadRefused(f"export.json api_host is not a canonical https host: {exc}") from exc
     # The same name a live run's envelope would carry (owner ruling IR1), refused in any other shape.
-    if not re.fullmatch(credential_schema()["properties"]["instance_name"]["pattern"], instance_name or ""):
+    if not jsonschema.Draft202012Validator(credential_schema()["properties"]["instance_name"]).is_valid(instance_name):
         raise LoadRefused("--instance-name must be the subscription's instance_name as its envelope writes it (letters, digits, '.', '_', '-')")
     key = subscription_key(instance_name)
     with serialize(key):

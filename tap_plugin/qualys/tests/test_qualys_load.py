@@ -161,6 +161,14 @@ def _load(path: Path) -> str:
 
 @pytest.mark.django_db
 class TestLoad:
+    @pytest.mark.spec("req-qualys-connection-7")
+    @pytest.mark.parametrize("name", ["acme prod", "-acme", "acme/../x", "a" * 129])
+    def test_an_instance_name_the_envelope_could_not_hold_is_refused(self, tmp_path: Path, name: str) -> None:
+        # The same shape as the envelope's instance_name, so a file load and a live run land on one subscription (IR1).
+        with pytest.raises(CommandError, match="instance-name"):
+            call_command("qualys_load", str(make_archive(tmp_path)), instance_name=name, stdout=io.StringIO())
+        assert not QualysSubscription.objects.exists()
+
     def test_lands_on_the_grid(self, tmp_path: Path) -> None:
         output = _load(make_archive(tmp_path))
         assert "loaded run" in output

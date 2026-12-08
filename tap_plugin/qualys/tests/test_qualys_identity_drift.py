@@ -12,7 +12,6 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-
 from tap_plugin.qualys.decompose import COMPLETE, NARROWER, Run, decompose
 from tap_plugin.qualys.identity import subscription_key
 from tap_plugin.qualys.tests import runconfig
@@ -142,3 +141,49 @@ def test_a_run_reached_somewhere_new_ends_partial_and_the_next_one_complete(monk
     assert after.last_reached_gateway_host == moved_to and after.watermark == before.watermark
     again = run_at(moved_to)
     assert _sealed(again).conclusion == "complete" and "IDENTITY_DRIFT" not in _codes(again, "warn")
+
+
+@pytest.mark.django_db
+@pytest.mark.spec("req-qualys-identity-drift-5")
+class TestLegacyKeys:
+    """A grid upgraded in place still holds v0.18's [api_host, label] keys: refuse rather than mint beside them."""
+
+    @staticmethod
+    def _legacy(monkeypatch: pytest.MonkeyPatch) -> None:
+        from tap_plugin.qualys.tests.test_qualys_collector import PASSWORD, Router, _collector
+
+        runconfig.install(monkeypatch, {"api_host": HOST, "username": "acme_ro", "password": PASSWORD, "account_source": "none"})
+        _collector(monkeypatch, Router()).run()
+        from tap_plugin.qualys.models import QualysSubscription
+
+        # What migration 0002 leaves of a v0.18 row: the name renamed in, the old key kept.
+        QualysSubscription.objects.update(subscription_key=f'["{HOST}","acme-prod"]')
+
+    def test_a_live_run_refuses_before_any_request(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from tap_plugin.qualys.collectors.qualys_collector import QualysCollectorError
+        from tap_plugin.qualys.models import QualysScanRun, QualysSubscription
+        from tap_plugin.qualys.tests.test_qualys_collector import Router, _codes, _collector, _sealed
+
+        self._legacy(monkeypatch)
+        runs = QualysScanRun.objects.count()
+        router = Router()
+        collector = _collector(monkeypatch, router)
+        with pytest.raises(QualysCollectorError):
+            collector.run()
+        assert router.seen == [] and QualysScanRun.objects.count() == runs and QualysSubscription.objects.count() == 1
+        assert "LEGACY_KEYS" in _codes(collector, "error")
+        (scope,) = _sealed(collector, raised=True).report["scopes"]
+        assert scope["status"] == "failed" and scope.get("reason") == "legacy_keys"
+
+    def test_a_file_load_is_refused(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+        import io
+
+        from django.core.management import CommandError, call_command
+        from tap_plugin.qualys.models import QualysScanRun
+        from tap_plugin.qualys.tests.test_qualys_load import make_archive
+
+        self._legacy(monkeypatch)
+        runs = QualysScanRun.objects.count()
+        with pytest.raises(CommandError, match="acme-prod"):
+            call_command("qualys_load", str(make_archive(tmp_path)), instance_name="acme-prod", stdout=io.StringIO())
+        assert QualysScanRun.objects.count() == runs

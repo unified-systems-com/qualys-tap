@@ -13,7 +13,7 @@ from tap_auth.actors import COLLECTOR, acting_as, get_builtin_actor
 from tap_grid.grift.importer import grift_import
 from tap_plugin.qualys.load import LoadRefused, load_archive
 from tap_plugin.qualys.models import QualysScanRun
-from tap_plugin.qualys.store import GridStore, hold_subscription, newest_read_time
+from tap_plugin.qualys.store import GridStore, hold_subscription, legacy_subscriptions, newest_read_time
 
 
 def _already_loaded(key: str, sha256: str) -> bool:
@@ -40,6 +40,13 @@ class Command(BaseCommand):
         if not instance_name:
             raise CommandError("--instance-name must not be empty")
         with acting_as(get_builtin_actor(COLLECTOR)):
+            legacy = legacy_subscriptions()
+            if legacy:
+                # Written beside them, this load would mint the subscription again (req-qualys-identity-drift-5).
+                raise CommandError(
+                    f"refused, nothing written: the grid still holds subscription(s) {', '.join(legacy)} keyed by API host and "
+                    "label, as before v0.19.0; reload this plugin's data (README, Upgrading to v0.19.0)"
+                )
             try:
                 loaded = load_archive(
                     path,

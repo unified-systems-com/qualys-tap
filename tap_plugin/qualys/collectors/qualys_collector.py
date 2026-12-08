@@ -58,7 +58,7 @@ from tap_plugin.qualys.credential import (
 )
 from tap_plugin.qualys.decompose import Run, decompose, documents
 from tap_plugin.qualys.read_kind import NARROWER
-from tap_plugin.qualys.store import GridStore, hold_subscription, newest_read_time
+from tap_plugin.qualys.store import GridStore, hold_subscription, legacy_subscriptions, newest_read_time
 
 _SITE_RUN_STARTED = "7e3c"
 _SITE_CREDENTIAL_REFUSED = "283e"
@@ -75,6 +75,7 @@ _SITE_ACCOUNT_CONFIRMED = "9d42"
 _SITE_ACCOUNT_UNCONFIRMED = "5be1"
 _SITE_ACCOUNT_NOT_CHECKED = "a6f0"
 _SITE_IDENTITY_DRIFT = "d71f"
+_SITE_LEGACY_KEYS = "3a9c"
 
 #: Tests replace this to serve recorded responses; the default is the real transport.
 client_factory = ReadOnlyClient
@@ -290,6 +291,16 @@ class QualysCollector(CollectorBase):
     def _collect(self, ctx: CollectionContext, credential: Credential, subscription: Subscription) -> tuple[str | None, str]:
         """The run's summary line, or None when nothing was written; and the reason code the scope is not whole, or ""."""
         started = datetime.now(UTC)
+        legacy = legacy_subscriptions()
+        if legacy:
+            ctx.report.error(
+                _SITE_LEGACY_KEYS,
+                "LEGACY_KEYS",
+                f"{credential.qualified}: the grid still holds subscription(s) {', '.join(legacy)} keyed by API host and label, "
+                "as before v0.19.0; reload this plugin's data (README, Upgrading to v0.19.0). Nothing was read or written.",
+                message_data={"credential": credential.qualified, "legacy": legacy},
+            )
+            return None, "legacy_keys"
         grid = GridStore()
         the_plan = live.plan(grid.subscription(subscription.key), subscription.standing_scope, started)
         username, password = credential.basic

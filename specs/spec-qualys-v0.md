@@ -1077,7 +1077,7 @@ Core gives each run a context and reads only what the run reports through it (`r
 
 - `complete`: the read wrote, and everything switched on was read whole. A source switched off, a narrower or windowed read and an unconfirmed account are what the configuration asked for or a fact about the account, not a missing read, so none of them makes the scope partial.
 - `partial`, with the first reason that applies: `identity_drift` (the subscription was reached somewhere new, so the run resolved nothing by absence, `req-qualys-identity-drift`), `walk_incomplete` (the detection walk stopped before its end), `detection_pages_not_read` (a page was not read, or not read whole), `tags_incomplete`, `host_assets_not_read`. What was read is written, as before.
-- `failed`: `probe_failed`, `newer_read_held` (a newer read landed during the run, so nothing was written), or `read_failed` (the read raised). The run still raises, so core records it failed with the diagnostics it already holds.
+- `failed`: `legacy_keys` (the grid still holds a subscription keyed by host and label, as before v0.19.0, so nothing was read, `req-qualys-identity-drift-5`), `probe_failed`, `newer_read_held` (a newer read landed during the run, so nothing was written), or `read_failed` (the read raised). The run still raises, so core records it failed with the diagnostics it already holds.
 - A configuration that cannot be used names no subscription, so the run declares no scope, records `NOT_CONFIGURED` and raises.
 - The run's counters are the report's component counts, its summary line is the report's summary, and every diagnostic goes through `ctx.report`; batches go through `ctx.submit_grift`, the install id through `ctx.confirm_instance` and the detection listing through `ctx.record_surface` (`req-qualys-states-7`).
 
@@ -1103,6 +1103,7 @@ What a run does when the subscription it names is reached somewhere new (the fle
 - A drifted run writes everything it read and resolves nothing by absence (ID3): no host or tag is withdrawn, every authority claim is sent partial, no complete read is recorded, the watermark is held and the standing scope stays as the grid holds it. It is treated as narrower (`READ_KIND_DOWNGRADED`) and carries `IDENTITY_DRIFT`, naming each host that moved; the collector also warns `IDENTITY_DRIFT` on the report, and ends the scope `partial` with reason `identity_drift` (`req-qualys-run-report`). The new hosts are recorded, so the next run compares against them.
 - Drift covers addresses only. Qualys reports no credential view to compare. A changed install id (`customerUuid`, `SUB_UUID`) is not drift: it is core's to refuse before any batch through `confirm_instance` (ID6, `req-qualys-run-configuration-5`). `last_account` records the id last confirmed, and is never compared here.
 - Instance name, hosts and account are not secrets (IR7): the warning names them.
+- Migration 0002 renames the columns but cannot rekey (reload, not rekey: no field deployments). A grid upgraded in place still holds subscriptions keyed `[api_host, label]`, and a run written beside them would mint each subscription again and leave the old records open. So while any held subscription's key is not the one its name derives, a live run refuses before any request (`LEGACY_KEYS`, scope `failed` with reason `legacy_keys`) and `qualys_load` refuses before reading the archive, each naming them and pointing at the reload.
 
 #### Acceptance Criteria
 
@@ -1112,6 +1113,7 @@ What a run does when the subscription it names is reached somewhere new (the fle
 | req-qualys-identity-drift-2 | A Moved Host Resolves Nothing By Absence | Proposed | A run whose API or gateway host differs from the recorded one withdraws no host, sends every claim partial, records no complete read, holds the watermark and standing scope, carries `IDENTITY_DRIFT` naming the host that moved, writes every node it read, and records the new host. | `TestAnAddressChangeResolvesNothingByAbsence`. |
 | req-qualys-identity-drift-3 | What Is Not Drift | Proposed | The same hosts withdraw as before; a first run, a file run's missing gateway and a changed account are not drift. | `TestWhatIsNotDrift`. |
 | req-qualys-identity-drift-4 | Partial For One Run | Proposed | A collector run reached at a moved host ends its scope `partial` with reason `identity_drift` and warns `IDENTITY_DRIFT`, with one subscription on the grid; the next run at the same host ends `complete`. | `test_a_run_reached_somewhere_new_ends_partial_and_the_next_one_complete`. |
+| req-qualys-identity-drift-5 | Old Keys Refuse, Not Duplicate | Proposed | While the grid holds a subscription keyed by host and label, a live run ends `failed` (`legacy_keys`) before any request, and a file load is refused, each writing nothing and naming the subscription. | `test_qualys_identity_drift.py::TestLegacyKeys`. |
 
 ### v0 Non-Goals
 ----

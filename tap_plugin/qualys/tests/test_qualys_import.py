@@ -22,11 +22,11 @@ from tap_plugin.qualys.store import GridStore, newest_read_time
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 HOST = "https://qualysapi.qg2.apps.qualys.com"
-KEY = subscription_key(HOST, "acme")
+KEY = subscription_key("acme")
 
 
 def _load(kind: str, detection_xml: bytes, at: datetime) -> Run:
-    run = Run(api_host=HOST, label="acme", source="file", read_kind=kind, started_at=at, read_at=at, applied_filter={},
+    run = Run(api_host=HOST, instance_name="acme", source="file", read_kind=kind, started_at=at, read_at=at, applied_filter={},
               knowledgebase_asked={"6666666", "38170", "11827", "45038"})
     pages = [parse_detection_page(detection_xml)]
     kb = [parse_knowledgebase_page((FIXTURES / "kb-documented.xml").read_bytes())]
@@ -47,7 +47,7 @@ def _assembled() -> bytes:
 class TestFirstRun:
     def test_nodes_land(self) -> None:
         _load(COMPLETE, _assembled(), datetime(2026, 11, 20, 18, tzinfo=UTC))
-        assert QualysSubscription.objects.get(subscription_key=KEY).subscription_label == "acme"
+        assert QualysSubscription.objects.get(subscription_key=KEY).instance_name == "acme"
         host = QualysHost.objects.get(subscription_key=KEY, host_id="1001")
         assert host.cloud_resource_id == "i-0abc123def4567890" and host.state == "current"
         assert QualysDetection.objects.filter(subscription_key=KEY).count() == 4
@@ -90,7 +90,7 @@ class TestSecondRun:
     def test_returned_qid_is_not_wiped_by_a_later_read(self) -> None:
         _load(COMPLETE, _assembled(), datetime(2026, 11, 20, 18, tzinfo=UTC))
         title = QualysQid.objects.get(subscription_key=KEY, qid="6666666").title
-        run = Run(api_host=HOST, label="acme", source="file", read_kind=WINDOW, started_at=datetime(2026, 11, 21, tzinfo=UTC),
+        run = Run(api_host=HOST, instance_name="acme", source="file", read_kind=WINDOW, started_at=datetime(2026, 11, 21, tzinfo=UTC),
                   read_at=datetime(2026, 11, 21, tzinfo=UTC), applied_filter={}, knowledgebase_complete=False)
         result = decompose(run, [parse_detection_page(_assembled())], [], GridStore())
         assert not grift_import(document(result, run)).errors

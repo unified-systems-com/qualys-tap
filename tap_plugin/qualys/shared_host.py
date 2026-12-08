@@ -76,9 +76,9 @@ def host_key(host: dict[str, Any], subscription: str) -> tuple[str, str] | None:
 def qualys_host_key(subscription: str, host_id: Any) -> tuple[str, str] | None:
     """``("qualys-host", stable_id)`` for a Qualys host id, or None for an id that is not digits or a key too long to store.
 
-    The ``stable_id`` is the compact JSON array ``[canonical api_host, label, host id]``: the values that key the
+    The ``stable_id`` is the compact JSON array ``[instance_name, host id]``: the values that key the
     ``qualys__host`` node, so the two are one to one, joined the way the subscription key joins its own parts so no two
-    triples spell the same string.
+    pairs spell the same string.
     """
     if not (isinstance(host_id, str) and host_id.isdigit()):
         return None

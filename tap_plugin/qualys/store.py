@@ -177,6 +177,19 @@ class GridStore:
         return set(instance.objects.filter(instance_id__in=ids).values_list("instance_id", flat=True))
 
 
+def legacy_subscriptions() -> list[str]:
+    """The names of held subscriptions still keyed the way v0.18 and earlier keyed them, ``[api_host, label]``.
+
+    Migration 0002 renames the columns but cannot rekey (owner ruling: reload, not rekey), so a grid upgraded in place
+    still holds them. A run that wrote beside them would mint the subscription again and leave the old records open,
+    the defect the instance name exists to end; so a run refuses while any is held (req-qualys-identity-drift-5).
+    """
+    from tap_plugin.qualys.identity import subscription_key
+
+    rows = QualysSubscription.objects.values_list("instance_name", "subscription_key")
+    return sorted(name for name, key in rows if key != subscription_key(name))
+
+
 def newest_read_time(key: str) -> Any:
     """The latest read time any run of the subscription recorded, file or live; None before any run.
 
@@ -193,8 +206,7 @@ def hold_subscription(key: str) -> Iterator[None]:
 
     The file load and the live collector take the same lock, so two writes to one subscription never both read
     the held state before either writes. It is a session lock, not a transaction lock, because a run is written
-    as several batches, each its own transaction (req-qualys-chunked-write); one transaction around them all is
-    what exhausted Postgres's lock table (unified-systems-com/tap#1348). A session that ends releases it.
+    as several batches, each its own transaction (req-qualys-chunked-write). A session that ends releases it.
     """
     with connection.cursor() as cursor:
         cursor.execute("SELECT pg_advisory_lock(hashtextextended(%s, 0))", [f"qualys-load:{key}"])

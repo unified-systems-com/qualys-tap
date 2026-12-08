@@ -1,8 +1,9 @@
 """The Qualys collector: one run configuration's subscription, read live, decomposed and written.
 
 A run reads the one run configuration it was started with (req-qualys-run-configuration): its settings name the
-subscription, its scope, its sources, its integrations and its networks, and its ``secret_ref`` names the one
-``qualys_api_credential`` envelope that logs in (req-qualys-connection). Plan the read from what the grid holds,
+scope, the sources, the integrations and the networks, and its ``secret_ref`` names the one
+``qualys_api_credential`` envelope that names the subscription (``instance_name``) and logs in to it
+(req-qualys-connection). Plan the read from what the grid holds,
 read it through the read-only transport (:mod:`tap_plugin.qualys.live`), then, holding the subscription,
 decompose and submit. The network read takes no database lock; the lock covers only the grid reads decompose
 makes and the import, and is the same one ``qualys_load`` takes, so a file load and a live run never interleave.
@@ -11,13 +12,20 @@ The import is several batches, each its own transaction, with the seal last (req
 The settings switch the detections, the knowledge base, the tags and the host assets on or off, each declared
 (req-qualys-sources); a source switched off is recorded on the run as not read.
 
-Which account the credential reached (req-tap-cares-runconfig-credential-6, req-qualys-account-token): no Qualys
-response body names it. The settings declare where the run learns it: ``gateway_token``, the customer a gateway
-login's token names; ``powered_by``, the subscription the optional ``X-Powered-By`` response header names, which
-Qualys Support enables per subscription; or ``none``. The identity is prefixed by its source, so the two never
-compare as one. When the source yields one the run confirms it with core before any batch, so a credential that
-reaches another account ends the run misconfigured; when it yields none the run says so (ACCOUNT_UNCONFIRMED) and
-reads on.
+Which account the credential reached (req-qualys-account-token): no Qualys response body names it. The settings
+declare where the run learns it: ``gateway_token``, the customer a gateway login's token names; ``powered_by``, the
+subscription the optional ``X-Powered-By`` response header names, which Qualys Support enables per subscription; or
+``none``. The identity is prefixed by its source, so the two never compare as one. It is the id Qualys reports for
+the install the envelope's ``instance_name`` names, so the run confirms it with core's ``confirm_instance`` before
+any batch: any other id than the instance's recorded one, from this configuration or any other naming the
+instance, ends the run misconfigured (owner ruling ID6), and ``manage.py acknowledge_instance_id`` is the one
+recovery. The plugin keeps no comparison of its own. When the source yields nothing the run says so
+(ACCOUNT_UNCONFIRMED) and reads on.
+
+Identity drift (owner rulings IR4, ID3, ID5; req-qualys-identity-drift): when the API host or gateway host differs
+from the hosts the subscription was last reached at, the run writes everything it read but resolves nothing by
+absence: no withdrawal, every claim partial, the watermark and standing scope held, and the scope ends partial
+with reason ``identity_drift``.
 """
 
 from datetime import UTC, datetime
@@ -25,6 +33,7 @@ from typing import Any, ClassVar
 
 from tap_cares.collectors import CeilingExceeded, CollectorBase, CollectorConfig, run_with_ceiling
 from tap_cares.collectors.readiness import CollectorReadinessStatus, CollectorSelfTestResult, check_fail, check_pass
+from tap_cares.instance_identity import InstanceIdMismatchError
 from tap_cares.run_context import CollectionContext
 from tap_cares.run_report import Scope
 from tap_cares.run_record import AccountMismatchError
@@ -45,10 +54,11 @@ from tap_plugin.qualys.credential import (
     credential_schema,
     settings_1_to_2,
     settings_2_to_3,
+    settings_3_to_4,
 )
 from tap_plugin.qualys.decompose import Run, decompose, documents
 from tap_plugin.qualys.read_kind import NARROWER
-from tap_plugin.qualys.store import GridStore, hold_subscription, newest_read_time
+from tap_plugin.qualys.store import GridStore, hold_subscription, legacy_subscriptions, newest_read_time
 
 _SITE_RUN_STARTED = "7e3c"
 _SITE_CREDENTIAL_REFUSED = "283e"
@@ -64,6 +74,8 @@ _SITE_TAGS_INCOMPLETE = "c0d1"
 _SITE_ACCOUNT_CONFIRMED = "9d42"
 _SITE_ACCOUNT_UNCONFIRMED = "5be1"
 _SITE_ACCOUNT_NOT_CHECKED = "a6f0"
+_SITE_IDENTITY_DRIFT = "d71f"
+_SITE_LEGACY_KEYS = "3a9c"
 
 #: Tests replace this to serve recorded responses; the default is the real transport.
 client_factory = ReadOnlyClient
@@ -82,7 +94,7 @@ def _resolve(config: CollectorConfig) -> tuple[Credential, Subscription]:
     except Exception:  # noqa: BLE001 — any failure to resolve is "not loaded"; its text is not checked for values
         raise CredentialError(qualified, "the envelope is not loaded") from None
     credential = credential_from_secret(qualified, secret.kind, secret.data)
-    return credential, subscription_from_settings(config.settings, credential.api_host)
+    return credential, subscription_from_settings(config.settings, credential.instance_name)
 
 
 class QualysCollectorError(Exception):
@@ -108,7 +120,10 @@ def _not_whole(got: Any, result: Any) -> str:
     """Why a written read is not the whole of what was switched on, as a reason code, or "" when it is.
 
     A source switched off, a narrower or windowed read, and an unconfirmed account are what the configuration asked
-    for or a fact about the account, not missing reads, so none of them makes the scope partial."""
+    for or a fact about the account, not missing reads, so none of them makes the scope partial. Identity drift
+    does (owner ruling ID3): the run resolved nothing by absence."""
+    if result.identity_drift:
+        return "identity_drift"
     if "detections" not in got.switched_off:
         if not got.walk_complete:
             return "walk_incomplete"
@@ -129,15 +144,15 @@ class QualysCollector(CollectorBase):
 
     # The run configuration (req-qualys-run-configuration, req-tap-cares-runconfig-schema-1).
     CONFIG_SCHEMA: ClassVar[dict[str, Any]] = settings_schema()
-    # Version 2 added the scope filters (req-qualys-scope-filters), version 3 the AWS network owner (req-qualys-aws-4);
-    # each step refuses rather than fill a setting in.
-    CONFIG_SCHEMA_VERSION: ClassVar[int] = 3
-    CONFIG_MIGRATIONS: ClassVar[dict[int, Any]] = {2: settings_1_to_2, 3: settings_2_to_3}
+    # Version 2 added the scope filters (req-qualys-scope-filters), version 3 the AWS network owner (req-qualys-aws-4),
+    # version 4 moved the subscription label into the envelope as instance_name (owner ruling IR1); each step refuses
+    # rather than fill a setting in.
+    CONFIG_SCHEMA_VERSION: ClassVar[int] = 4
+    CONFIG_MIGRATIONS: ClassVar[dict[int, Any]] = {2: settings_1_to_2, 3: settings_2_to_3, 4: settings_3_to_4}
     # Two runs of one configuration read the same subscription: they serialize on hold_subscription and the
     # later one writes nothing, so a second concurrent run only spends reads.
     OVERLAP_WITHIN_CONFIGURATION: ClassVar[bool] = False
-    # Different configurations are different subscriptions, read independently; two naming the same subscription
-    # still serialize on its hold.
+    # Different configurations read independently; two whose envelopes name the same instance serialize on its hold.
     OVERLAP_ACROSS_CONFIGURATIONS: ClassVar[bool] = True
     SECRET_KINDS: ClassVar[dict[str, Any]] = {KIND: credential_schema()}
 
@@ -153,7 +168,7 @@ class QualysCollector(CollectorBase):
                 summary="The configuration cannot be used.",
             )
         return CollectorSelfTestResult.from_checks(
-            [check_pass("CONFIGURED", f"{credential.qualified} is valid for subscription {subscription.label}.", context=context)],
+            [check_pass("CONFIGURED", f"{credential.qualified} is valid for subscription {subscription.instance_name}.", context=context)],
             summary="The configuration is usable.",
         )
 
@@ -204,8 +219,8 @@ class QualysCollector(CollectorBase):
         ctx.report.declare_scopes([scope])
         try:
             line, partial = self._collect(ctx, credential, subscription)
-        except AccountMismatchError:
-            raise  # core ends the run misconfigured (req-tap-cares-runconfig-credential-6)
+        except (AccountMismatchError, InstanceIdMismatchError):
+            raise  # core ends the run misconfigured (req-tap-cares-runconfig-credential-6; owner ruling ID6)
         except Exception as exc:
             # The type only: an exception's text may carry what a response said, and nothing it carries is checked.
             ctx.report.error(_SITE_SUBSCRIPTION_FAILED, "SUBSCRIPTION_FAILED", f"{credential.qualified}: the read failed ({type(exc).__name__}); nothing more was written.", message_data={"credential": credential.qualified})
@@ -223,13 +238,17 @@ class QualysCollector(CollectorBase):
         ctx.report.set_summary(line)
         ctx.report.info(_SITE_RUN_FINISHED, "RUN_FINISHED", line)
 
-    def _confirm_account(self, ctx: CollectionContext, credential: Credential, subscription: Subscription, client: Any) -> None:
-        """Confirm with core which account the credential reached, from the declared source, before any batch."""
+    def _confirm_account(self, ctx: CollectionContext, credential: Credential, subscription: Subscription, client: Any) -> str | None:
+        """Confirm with core which install the credential reached, from the declared source, before any batch.
+
+        The id is the instance's install id (owner ruling ID6), so it goes to ``confirm_instance``, which compares it
+        across every configuration naming the instance and whose refusal ``acknowledge_instance_id`` clears. It is
+        returned for the subscription's record (``last_account``); None when the source yields none."""
         source = subscription.account_source
         data: dict[str, Any] = {"credential": credential.qualified, "source": source}
         if source == "none":
             ctx.report.info(_SITE_ACCOUNT_NOT_CHECKED, "ACCOUNT_NOT_CHECKED", f"{credential.qualified}: the configuration declares no account check.", message_data=data)
-            return
+            return None
         if source == "powered_by":
             value = account_identity(getattr(client, "powered_by", None))
             why = "Qualys sent no X-Powered-By header of the documented shape; Qualys Support enables the header per subscription"
@@ -242,10 +261,11 @@ class QualysCollector(CollectorBase):
                 f"{credential.qualified}: {why}, so which account this credential reached is not confirmed.",
                 message_data=data,
             )
-            return
+            return None
         identity = f"{source}:{value}"
-        ctx.confirm_account(identity)
-        ctx.report.info(_SITE_ACCOUNT_CONFIRMED, "ACCOUNT_CONFIRMED", f"{credential.qualified}: Qualys reported account {identity}.", message_data={**data, "account": identity})
+        ctx.confirm_instance(identity)
+        ctx.report.info(_SITE_ACCOUNT_CONFIRMED, "ACCOUNT_CONFIRMED", f"{credential.qualified}: Qualys reported account {identity} for instance {credential.instance_name}.", message_data={**data, "account": identity, "instance": credential.instance_name})
+        return identity
 
     def _gateway_customer(self, credential: Credential, data: dict[str, Any]) -> tuple[str | None, str]:
         """The customerUuid the gateway login's token names, or None and why not; the token never leaves the client."""
@@ -271,6 +291,16 @@ class QualysCollector(CollectorBase):
     def _collect(self, ctx: CollectionContext, credential: Credential, subscription: Subscription) -> tuple[str | None, str]:
         """The run's summary line, or None when nothing was written; and the reason code the scope is not whole, or ""."""
         started = datetime.now(UTC)
+        legacy = legacy_subscriptions()
+        if legacy:
+            ctx.report.error(
+                _SITE_LEGACY_KEYS,
+                "LEGACY_KEYS",
+                f"{credential.qualified}: the grid still holds subscription(s) {', '.join(legacy)} keyed by API host and label, "
+                "as before v0.19.0; reload this plugin's data (README, Upgrading to v0.19.0). Nothing was read or written.",
+                message_data={"credential": credential.qualified, "legacy": legacy},
+            )
+            return None, "legacy_keys"
         grid = GridStore()
         the_plan = live.plan(grid.subscription(subscription.key), subscription.standing_scope, started)
         username, password = credential.basic
@@ -280,7 +310,7 @@ class QualysCollector(CollectorBase):
         except live.ProbeFailed as exc:
             ctx.report.error(_SITE_PROBE_FAILED, "PROBE_FAILED", f"{credential.qualified}: {exc}; nothing was written for it.", message_data={"credential": credential.qualified})
             return None, "probe_failed"
-        self._confirm_account(ctx, credential, subscription, client)
+        account = self._confirm_account(ctx, credential, subscription, client)
         detections_on = "detections" not in got.switched_off
         if detections_on and not got.walk_complete:
             ctx.report.warn(_SITE_WALK_INCOMPLETE, "WALK_INCOMPLETE", f"{credential.qualified}: the detection walk did not reach its end; what was read is written and the watermark stays.", message_data={"credential": credential.qualified})
@@ -288,7 +318,9 @@ class QualysCollector(CollectorBase):
             ctx.report.warn(_SITE_TAGS_INCOMPLETE, "TAGS_INCOMPLETE", f"{credential.qualified}: the tag list did not reach its end; the tags read are written and none is withdrawn.", message_data={"credential": credential.qualified})
         run = Run(
             api_host=credential.api_host,
-            label=subscription.label,
+            instance_name=subscription.instance_name,
+            gateway_host=credential.gateway_host,
+            account=account,
             source="api",
             # With detections switched off nothing of the standing scope was read: never complete, never a window.
             read_kind=got.read_kind if detections_on else NARROWER,
@@ -326,6 +358,16 @@ class QualysCollector(CollectorBase):
                 ctx.report.warn(_SITE_NEWER_READ, "NEWER_READ_HELD", f"{credential.qualified}: a newer read landed during this run; nothing was written for it.", message_data={"credential": credential.qualified})
                 return None, "newer_read_held"
             result = decompose(run, got.pages, got.kb_pages, GridStore())
+            if result.identity_drift:
+                moved = "; ".join(f"{d['field']} was {d['was']}, now {d['now']}" for d in result.identity_drift)
+                ctx.report.warn(
+                    _SITE_IDENTITY_DRIFT,
+                    "IDENTITY_DRIFT",
+                    f"{credential.qualified}: instance {subscription.instance_name} was reached somewhere new ({moved}); "
+                    "everything read is written, but nothing is withdrawn, no claim proposes a removal, and the watermark "
+                    "and standing scope are held for this run.",
+                    message_data={"credential": credential.qualified, "instance": subscription.instance_name, "drift": result.identity_drift},
+                )
             run_node = next(n for n in result.nodes if n["entity"]["ref"] == "run")
             run_node["node"]["finished_at"] = datetime.now(UTC).isoformat()
             # A rejected batch raises (the abort default), so a later batch, and the seal above all, is never sent.

@@ -28,7 +28,7 @@ INSTANCE = "i-0abc123def4567890"
 
 def _load() -> dict:
     at = datetime(2026, 11, 20, 18, tzinfo=UTC)
-    run = Run(api_host=HOST, label="acme", source="file", read_kind=COMPLETE, started_at=at, read_at=at, applied_filter={})
+    run = Run(api_host=HOST, instance_name="acme", source="file", read_kind=COMPLETE, started_at=at, read_at=at, applied_filter={})
     body = (FIXTURES / "hld-ec2-assembled.xml").read_bytes()
     start, end = body.index(b"<WARNING>"), body.index(b"</WARNING>") + len(b"</WARNING>")
     result = decompose(run, [parse_detection_page(body[:start] + body[end:])], [parse_knowledgebase_page((FIXTURES / "kb-documented.xml").read_bytes())], GridStore())

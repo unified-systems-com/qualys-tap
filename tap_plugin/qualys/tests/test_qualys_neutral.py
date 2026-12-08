@@ -29,13 +29,13 @@ from tap_plugin.qualys.tests.test_qualys_decompose import FakeGrid
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 HOST = "https://qualysapi.qg2.apps.qualys.com"
-KEY = subscription_key(HOST, "acme")
+KEY = subscription_key("acme")
 WEBKIT = ("deb", "webkit2gtk", "2.44.2-1~deb12u1")
 
 
 def _run(kind: str = COMPLETE) -> Run:
     at = datetime(2026, 11, 20, 18, tzinfo=UTC)
-    return Run(api_host=HOST, label="acme", source="file", read_kind=kind, started_at=at, read_at=at, applied_filter={})
+    return Run(api_host=HOST, instance_name="acme", source="file", read_kind=kind, started_at=at, read_at=at, applied_filter={})
 
 
 def _body(**replace: str) -> bytes:
@@ -378,7 +378,7 @@ class TestImported:
         doc: dict[str, Any] = {}
         for hour, pages in ((18, _pages(**{"Ubuntu 22.04.4 LTS": "Windows Server 2022"})), (19, _pages(**{"webkit2gtk\t2.44.2-1~deb12u1\t2.44.3-1~deb12u1": two}))):
             at = datetime(2026, 11, 20, hour, tzinfo=UTC)
-            run = Run(api_host=HOST, label="acme", source="file", read_kind=COMPLETE, started_at=at, read_at=at, applied_filter={})
+            run = Run(api_host=HOST, instance_name="acme", source="file", read_kind=COMPLETE, started_at=at, read_at=at, applied_filter={})
             doc = document(decompose(run, pages, kb, GridStore()), run)
             imported = grift_import(doc)
             assert not imported.errors, imported.errors

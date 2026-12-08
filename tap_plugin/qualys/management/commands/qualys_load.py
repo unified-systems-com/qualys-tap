@@ -1,4 +1,4 @@
-"""``manage.py qualys_load <archive.tgz> --subscription <label>`` (req-qualys-file-import).
+"""``manage.py qualys_load <archive.tgz> --instance-name <name>`` (req-qualys-file-import).
 
 Loads an export archive from ``tools/qualys-export`` onto the grid as the collector program actor. Prints what
 was written, or why nothing was. An archive is accepted or refused whole.
@@ -13,7 +13,7 @@ from tap_auth.actors import COLLECTOR, acting_as, get_builtin_actor
 from tap_grid.grift.importer import grift_import
 from tap_plugin.qualys.load import LoadRefused, load_archive
 from tap_plugin.qualys.models import QualysScanRun
-from tap_plugin.qualys.store import GridStore, hold_subscription, newest_read_time
+from tap_plugin.qualys.store import GridStore, hold_subscription, legacy_subscriptions, newest_read_time
 
 
 def _already_loaded(key: str, sha256: str) -> bool:
@@ -26,23 +26,31 @@ class Command(BaseCommand):
     def add_arguments(self, parser: CommandParser) -> None:
         parser.add_argument("archive", type=Path, help="The qualys-export-<time>.tgz file.")
         parser.add_argument(
-            "--subscription",
+            "--instance-name",
             required=True,
-            help="Your label for the Qualys subscription the archive came from; use the same label as its envelope, if any.",
+            help="The instance_name of the Qualys subscription the archive came from: the same name its envelope carries, "
+            "so a file load and a live run land on one subscription (owner ruling IR1).",
         )
 
     def handle(self, *args: Any, **options: Any) -> None:
         path: Path = options["archive"]
         if not path.is_file():
             raise CommandError(f"{path} is not a file")
-        label = options["subscription"].strip()
-        if not label:
-            raise CommandError("--subscription must not be empty")
+        instance_name = options["instance_name"].strip()
+        if not instance_name:
+            raise CommandError("--instance-name must not be empty")
         with acting_as(get_builtin_actor(COLLECTOR)):
+            legacy = legacy_subscriptions()
+            if legacy:
+                # Written beside them, this load would mint the subscription again (req-qualys-identity-drift-5).
+                raise CommandError(
+                    f"refused, nothing written: the grid still holds subscription(s) {', '.join(legacy)} keyed by API host and "
+                    "label, as before v0.19.0; reload this plugin's data (README, Upgrading to v0.19.0)"
+                )
             try:
                 loaded = load_archive(
                     path,
-                    label,
+                    instance_name,
                     grid=GridStore(),
                     already_loaded=_already_loaded,
                     newest_read_time=newest_read_time,

@@ -2,11 +2,10 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://unified-systems-com.github.io/qualys-tap/schemas/qualys_run_configuration.schema.json",
   "title": "Qualys run configuration (settings)",
-  "description": "The settings of one qualys collector run configuration (req-qualys-run-configuration): which subscription its credential reaches, what is in scope, what a run reads and what it may write. The credential and what a liveness check needs (the API host and CA bundle) stay in the qualys_api_credential envelope the configuration's secret_ref names. Every setting is required, so no choice is inferred from absence.",
+  "description": "The settings of one qualys collector run configuration (req-qualys-run-configuration): what is in scope, what a run reads and what it may write. Which subscription it reads is the instance_name of the qualys_api_credential envelope the configuration's secret_ref names, never restated here (owner rulings IR1, IR2); that envelope also holds the credential and what a liveness check needs (the API and gateway hosts and the CA bundle). Every setting is required, so no choice is inferred from absence.",
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "subscription",
     "scope",
     "sources",
     "integrations",
@@ -14,13 +13,6 @@
     "account"
   ],
   "properties": {
-    "subscription": {
-      "description": "An operator-chosen label naming the subscription, such as acme-prod. Many subscriptions answer on one API host, so the host alone cannot identify one; the label and the credential's API host together key the subscription node. Qualys never sees it.",
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 128,
-      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
-    },
     "scope": {
       "description": "The subscription's standing scope, sent server-side. A read made with it is a complete read of that scope. Declared every time: everything the user can see is the explicit choice all, never an absent scope. Every scope also declares max_days_since_last_vm_scan, and a tag scope declares exclude_tag_ids; both are part of the standing scope, so a host they leave out is withdrawn by a complete read and changing either is a scope change.",
       "type": "object",

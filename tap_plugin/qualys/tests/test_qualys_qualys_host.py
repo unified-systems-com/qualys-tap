@@ -27,7 +27,7 @@ from tap_grid.models import Edge, Entity
 from tap_grid.registry import get_model_class
 
 INSTANCE = "i-0abc123def4567890"
-STABLE_ID = json.dumps([HOST, "acme-prod", "1001"], separators=(",", ":"))
+STABLE_ID = json.dumps(["acme-prod", "1001"], separators=(",", ":"))
 
 
 @pytest.fixture
@@ -73,7 +73,7 @@ class TestTheKey:
         assert shared_host.host_key(ec2, KEY) == ("aws-ec2", INSTANCE)
         assert shared_host.host_key({"host_id": "10a1"}, KEY) is None
         assert shared_host.host_key({}, KEY) is None
-        assert shared_host.qualys_host_key(json.dumps([HOST, "x" * 300]), "1001") is None  # longer than stable_id stores
+        assert shared_host.qualys_host_key(json.dumps(["x" * 300]), "1001") is None  # longer than stable_id stores
 
     @pytest.mark.spec("req-qualys-installed-software-6")
     def test_a_host_repeated_with_and_without_its_instance_is_keyed_once_by_it(self) -> None:
@@ -89,7 +89,7 @@ class TestTheKey:
             assert [(t["entity_id"], t["entity_type"]) for t in retired] == [("old", shared_host.HOST_TYPE)]
 
     def test_two_subscriptions_are_two_hosts(self) -> None:
-        other = json.dumps([HOST, "acme-dev"], separators=(",", ":"))
+        other = json.dumps(["acme-dev"], separators=(",", ":"))
         assert shared_host.qualys_host_key(KEY, "1001") != shared_host.qualys_host_key(other, "1001")
 
 

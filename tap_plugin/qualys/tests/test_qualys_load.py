@@ -26,7 +26,7 @@ from tap_plugin.qualys.models import QualysDetection, QualysHost, QualysQid, Qua
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 VENDOR = Path(__file__).resolve().parent / "vendor"
 HOST = "https://qualysapi.qg2.apps.qualys.com"
-KEY = subscription_key(HOST, "acme")
+KEY = subscription_key("acme")
 
 
 def _fixture(name: str) -> bytes:
@@ -155,16 +155,24 @@ class TestArchiveRefused:
 
 def _load(path: Path) -> str:
     out = io.StringIO()
-    call_command("qualys_load", str(path), subscription="acme", stdout=out)
+    call_command("qualys_load", str(path), instance_name="acme", stdout=out)
     return out.getvalue()
 
 
 @pytest.mark.django_db
 class TestLoad:
+    @pytest.mark.spec("req-qualys-connection-7")
+    @pytest.mark.parametrize("name", ["acme prod", "-acme", "acme/../x", "a" * 129])
+    def test_an_instance_name_the_envelope_could_not_hold_is_refused(self, tmp_path: Path, name: str) -> None:
+        # The same shape as the envelope's instance_name, so a file load and a live run land on one subscription (IR1).
+        with pytest.raises(CommandError, match="instance-name"):
+            call_command("qualys_load", str(make_archive(tmp_path)), instance_name=name, stdout=io.StringIO())
+        assert not QualysSubscription.objects.exists()
+
     def test_lands_on_the_grid(self, tmp_path: Path) -> None:
         output = _load(make_archive(tmp_path))
         assert "loaded run" in output
-        assert QualysSubscription.objects.get(subscription_key=KEY).api_host == HOST
+        assert QualysSubscription.objects.get(subscription_key=KEY).last_reached_api_host == HOST
         assert QualysHost.objects.get(subscription_key=KEY, host_id="1001").cloud_resource_id == "i-0abc123def4567890"
         assert QualysDetection.objects.filter(subscription_key=KEY).count() == 4
         assert QualysQid.objects.get(subscription_key=KEY, qid="6666666").kb_returned is True

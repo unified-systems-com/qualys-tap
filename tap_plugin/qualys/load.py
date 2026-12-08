@@ -24,8 +24,10 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import jsonschema
 from tap_plugin.qualys.archive import Archive, ArchiveRefused, open_archive, read_snapshot
 from tap_plugin.qualys.contract import drift
+from tap_plugin.qualys.credential import credential_schema
 from tap_plugin.qualys.decompose import COMPLETE, Run, decompose, documents, parse_time
 from tap_plugin.qualys.identity import canonical_api_host, subscription_key
 from tap_plugin.qualys.parse import PageRefused, parse_detection_page, parse_knowledgebase_page
@@ -80,7 +82,7 @@ def _drift(dtds: dict[str, str]) -> list[dict[str, str]]:
 
 def load_archive(
     path: Path,
-    label: str,
+    instance_name: str,
     *,
     grid: Any,
     already_loaded: Any,
@@ -107,12 +109,15 @@ def load_archive(
         api_host = canonical_api_host(archive.manifest["api_host"])
     except ValueError as exc:
         raise LoadRefused(f"export.json api_host is not a canonical https host: {exc}") from exc
-    key = subscription_key(api_host, label)
+    # The same name a live run's envelope would carry (owner ruling IR1), refused in any other shape.
+    if not jsonschema.Draft202012Validator(credential_schema()["properties"]["instance_name"]).is_valid(instance_name):
+        raise LoadRefused("--instance-name must be the subscription's instance_name as its envelope writes it (letters, digits, '.', '_', '-')")
+    key = subscription_key(instance_name)
     with serialize(key):
-        return _load_held(archive, api_host, label, key, sha256, now, grid=grid, already_loaded=already_loaded, newest_read_time=newest_read_time, importer=importer)
+        return _load_held(archive, api_host, instance_name, key, sha256, now, grid=grid, already_loaded=already_loaded, newest_read_time=newest_read_time, importer=importer)
 
 
-def _load_held(archive: Archive, api_host: str, label: str, key: str, sha256: str, now: datetime, *, grid: Any, already_loaded: Any, newest_read_time: Any, importer: Any) -> Loaded:
+def _load_held(archive: Archive, api_host: str, instance_name: str, key: str, sha256: str, now: datetime, *, grid: Any, already_loaded: Any, newest_read_time: Any, importer: Any) -> Loaded:
     """The checks and the import, run while the subscription is held."""
     if already_loaded(key, sha256):
         raise LoadRefused("this archive has already been loaded into this subscription")
@@ -148,7 +153,7 @@ def _load_held(archive: Archive, api_host: str, label: str, key: str, sha256: st
 
     run = Run(
         api_host=api_host,
-        label=label,
+        instance_name=instance_name,
         source="file",
         read_kind=COMPLETE,
         started_at=now,

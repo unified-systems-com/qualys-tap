@@ -1,9 +1,10 @@
 """How a Qualys subscription is named, and the keys derived from that name.
 
-Qualys is a shared service: many subscriptions answer on one platform API host, so the host alone cannot
-identify one, and the operator's label is the other half (req-qualys-connection). Derived keys are compact
-JSON arrays, never delimiter joins, so two different inputs can never encode alike
-(req-qualys-subscription-run-1, req-qualys-neutral-1).
+A subscription is named by the ``instance_name`` its envelope declares, and by nothing else: the API host it is
+reached at is where it was last reached, never identity, so one subscription read through a second address is
+still one subscription (owner rulings IR1, IR2; req-qualys-connection). Derived keys are compact JSON arrays,
+never delimiter joins, so two different inputs can never encode alike (req-qualys-subscription-run-1,
+req-qualys-neutral-1).
 """
 
 import hashlib
@@ -39,11 +40,11 @@ def _compact(value: list[str]) -> str:
     return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
 
 
-def subscription_key(api_host: str, label: str) -> str:
-    """The key every Qualys type carries: the compact JSON array ``[canonical api_host, label]``."""
-    if not label:
-        raise ValueError("subscription label must not be empty")
-    return _compact([canonical_api_host(api_host), label])
+def subscription_key(instance_name: str) -> str:
+    """The key every Qualys type carries: the compact JSON array ``[instance_name]``."""
+    if not instance_name:
+        raise ValueError("instance_name must not be empty")
+    return _compact([instance_name])
 
 
 def neutral_source_key(subscription: str, host_id: str, cve_id: str) -> str:

@@ -25,12 +25,12 @@ from tap_plugin.qualys.store import GridStore
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 HOST = "https://qualysapi.qg2.apps.qualys.com"
-KEY = subscription_key(HOST, "acme")
+KEY = subscription_key("acme")
 AT = datetime(2026, 11, 20, 18, tzinfo=UTC)
 
 
 def _load(detection_xml: bytes) -> None:
-    run = Run(api_host=HOST, label="acme", source="file", read_kind=COMPLETE, started_at=AT, read_at=AT, applied_filter={},
+    run = Run(api_host=HOST, instance_name="acme", source="file", read_kind=COMPLETE, started_at=AT, read_at=AT, applied_filter={},
               knowledgebase_asked={"6666666", "38170", "11827", "45038"})
     kb = [parse_knowledgebase_page((FIXTURES / "kb-documented.xml").read_bytes())]
     result = decompose(run, [parse_detection_page(detection_xml)], kb, GridStore())

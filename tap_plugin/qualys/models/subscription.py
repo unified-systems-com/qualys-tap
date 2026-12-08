@@ -1,4 +1,4 @@
-"""Qualys subscription — one Qualys subscription the collector reads, as an operator envelope names it."""
+"""Qualys subscription — one Qualys subscription the collector reads, named by its envelope's ``instance_name``."""
 
 from typing import Any, ClassVar
 
@@ -13,13 +13,14 @@ _STR_OR_NULL = {"type": ["string", "null"]}
 
 
 class QualysSubscription(BaseModel):
-    """One Qualys subscription: the platform API host and the operator's label for it.
+    """One Qualys subscription, named by the ``instance_name`` its envelope declares.
 
-    Qualys is a shared service, so many subscriptions answer on one API host and the host alone cannot
-    identify one; the operator's label is the other half of the key (req-qualys-connection). The
-    ``subscription_key`` column is the compact JSON array ``[api_host, subscription_label]``, which every
-    other Qualys type keys on, so no two (host, label) pairs encode alike. The watermark and standing
-    scope live here because the next run needs them (req-qualys-detection-read, req-qualys-states).
+    The name is the whole of its identity (owner ruling IR1): the ``subscription_key`` column is the compact JSON
+    array ``[instance_name]``, which every other Qualys type keys on. The hosts it was reached at and the account
+    Qualys reported are recorded as last seen, never keyed (IR2, IR6), and each run compares its hosts with them:
+    a change is identity drift, which resolves nothing by absence for that run (IR4, ID5; req-qualys-identity-drift).
+    The watermark and standing scope live here because the next run needs them (req-qualys-detection-read,
+    req-qualys-states).
 
     Spec: specs/spec-qualys-v0.md (req-qualys-subscription-run).
     """
@@ -27,12 +28,12 @@ class QualysSubscription(BaseModel):
     ENTITY_TYPE: ClassVar[str] = "qualys__qualys_subscription"
     ENTITY_NAME: ClassVar[str] = "Qualys Subscription"
     ENTITY_DESCRIPTION: ClassVar[str] = (
-        "One Qualys subscription the collector reads: its platform API host, the operator's label, the "
-        "standing scope and the watermark of the last clean read."
+        "One Qualys subscription the collector reads: its instance name, the hosts and account it was last "
+        "reached at, the standing scope and the watermark of the last clean read."
     )
     ENTITY_ICON: ClassVar[str] = "qualys-subscription"
     DEFAULT_DIMENSIONS: ClassVar[dict[str, str]] = {"qualys.area": "run"}
-    NATURAL_KEY: ClassVar[tuple[str, ...]] = ("api_host", "subscription_label")
+    NATURAL_KEY: ClassVar[tuple[str, ...]] = ("instance_name",)
     # Event time (req-grid-entity-event-time): none. A subscription is configuration; its watermark and
     # last complete read are times this plugin's reads set, not times Qualys states.
     EVENT_TIME: ClassVar[NoEventTime] = NO_EVENT_TIME
@@ -45,8 +46,10 @@ class QualysSubscription(BaseModel):
     ]
 
     FIELD_CRUD_SCHEMA: ClassVar[dict[str, Any]] = {
-        "api_host": {"type": "string", "minLength": 1, "pattern": "^https://[a-z0-9.-]+(:[0-9]+)?$"},
-        "subscription_label": {"type": "string", "minLength": 1},
+        "instance_name": {"type": "string", "minLength": 1},
+        "last_reached_api_host": {"type": "string", "minLength": 1, "pattern": "^https://[a-z0-9.-]+(:[0-9]+)?$"},
+        "last_reached_gateway_host": {"type": ["string", "null"], "minLength": 1, "pattern": "^https://[a-z0-9.-]+(:[0-9]+)?$"},
+        "last_account": _STR_OR_NULL,
         "subscription_key": {"type": "string", "minLength": 1},
         "standing_scope": {"type": ["object", "null"]},
         "watermark": _STR_OR_NULL,
@@ -57,18 +60,35 @@ class QualysSubscription(BaseModel):
     FIELD_VALIDATION_SCHEMA: ClassVar[dict[str, Any]] = {
         name: {"validation": "jsonschema", "schema": schema} for name, schema in FIELD_CRUD_SCHEMA.items()
     }
-    CREATE_REQUIRED: ClassVar[list[str]] = ["api_host", "subscription_label", "subscription_key"]
+    CREATE_REQUIRED: ClassVar[list[str]] = ["instance_name", "last_reached_api_host", "subscription_key"]
 
-    api_host = models.CharField(
-        max_length=255, db_index=True, help_text="The platform API root, canonical: https, lower-cased host, no path."
+    instance_name = models.CharField(
+        max_length=128,
+        db_index=True,
+        help_text="The subscription's name, from its envelope's instance_name; the whole of its identity (IR1).",
     )
-    subscription_label = models.CharField(
-        max_length=128, help_text="The operator's label for the subscription, from the envelope (req-qualys-connection)."
+    last_reached_api_host = models.CharField(
+        max_length=255,
+        help_text="The platform API root the last run reached it at, canonical (https, lower-cased host, no path); never identity (IR2).",
+    )
+    last_reached_gateway_host = models.CharField(
+        max_length=255,
+        null=True,
+        blank=True,
+        default=None,
+        help_text="The gateway root the last live run's envelope named, canonical; null until a live run records one.",
+    )
+    last_account = models.CharField(
+        max_length=255,
+        null=True,
+        blank=True,
+        default=None,
+        help_text="The account Qualys last reported, as <source>:<id>; a record only: core refuses a change (ID6). Null when none was confirmed.",
     )
     subscription_key = models.CharField(
         max_length=512,
         db_index=True,
-        help_text="The compact JSON array [api_host, subscription_label]; the key every other Qualys type carries.",
+        help_text="The compact JSON array [instance_name]; the key every other Qualys type carries.",
     )
     standing_scope = models.JSONField(
         null=True,
@@ -96,24 +116,28 @@ class QualysSubscription(BaseModel):
         db_table = "qualys_subscription"
 
     def validate(self) -> None:
-        """The stored keys must be the ones derived from the host and the label.
+        """The stored key must be the one derived from the name, and the hosts must be canonical.
 
-        Every other Qualys type keys on ``subscription_key``, so a subscription whose stored key named a
-        different (host, label) pair would strand them. The host must already be canonical, and the key
-        must equal ``identity.subscription_key(api_host, subscription_label)``.
+        Every other Qualys type keys on ``subscription_key``, so a subscription whose stored key named another
+        name would strand them: the key must equal ``identity.subscription_key(instance_name)``. A host stored in
+        another spelling would read as drift on the next run, so each recorded host must already be canonical.
         """
-        try:
-            canonical = canonical_api_host(self.api_host)
-        except InvalidApiHost as exc:
-            raise ValidationError({"api_host": [str(exc)]}) from exc
-        if canonical != self.api_host:
-            raise ValidationError({"api_host": [f"api_host must be canonical: {canonical}"]})
-        expected = subscription_key(self.api_host, self.subscription_label)
+        for name in ("last_reached_api_host", "last_reached_gateway_host"):
+            value = getattr(self, name)
+            if value is None and name == "last_reached_gateway_host":
+                continue
+            try:
+                canonical = canonical_api_host(value or "")
+            except InvalidApiHost as exc:
+                raise ValidationError({name: [str(exc)]}) from exc
+            if canonical != value:
+                raise ValidationError({name: [f"{name} must be canonical: {canonical}"]})
+        expected = subscription_key(self.instance_name)
         if self.subscription_key != expected:
             raise ValidationError({"subscription_key": [f"subscription_key must be {expected}"]})
 
     def get_name(self) -> str:
-        return self.subscription_label or ""
+        return self.instance_name or ""
 
     def __str__(self) -> str:
         return self.get_name()

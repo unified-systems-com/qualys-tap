@@ -28,6 +28,7 @@ WARNING_CODES = (
     "AWS_CORE_ABSENT",
     "VALUE_DROPPED",
     "READ_KIND_DOWNGRADED",
+    "IDENTITY_DRIFT",
 )
 _WARNINGS = {
     "type": ["array", "null"],

@@ -193,8 +193,7 @@ def hold_subscription(key: str) -> Iterator[None]:
 
     The file load and the live collector take the same lock, so two writes to one subscription never both read
     the held state before either writes. It is a session lock, not a transaction lock, because a run is written
-    as several batches, each its own transaction (req-qualys-chunked-write); one transaction around them all is
-    what exhausted Postgres's lock table (unified-systems-com/tap#1348). A session that ends releases it.
+    as several batches, each its own transaction (req-qualys-chunked-write). A session that ends releases it.
     """
     with connection.cursor() as cursor:
         cursor.execute("SELECT pg_advisory_lock(hashtextextended(%s, 0))", [f"qualys-load:{key}"])

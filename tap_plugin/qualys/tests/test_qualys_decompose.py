@@ -16,7 +16,7 @@ from tap_plugin.qualys.parse import DetectionPage, parse_detection_page, parse_k
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 HOST = "https://qualysapi.qg2.apps.qualys.com"
-KEY = subscription_key(HOST, "acme")
+KEY = subscription_key("acme")
 
 
 class FakeGrid:
@@ -64,7 +64,7 @@ class FakeGrid:
 
 
 def _run(kind: str = COMPLETE, **kw: Any) -> Run:
-    return Run(api_host=HOST, label="acme", source="file", read_kind=kind, started_at=datetime(2026, 11, 20, 19, tzinfo=UTC), read_at=datetime(2026, 11, 20, 18, tzinfo=UTC), applied_filter={}, **kw)
+    return Run(api_host=HOST, instance_name="acme", source="file", read_kind=kind, started_at=datetime(2026, 11, 20, 19, tzinfo=UTC), read_at=datetime(2026, 11, 20, 18, tzinfo=UTC), applied_filter={}, **kw)
 
 
 def _pages() -> list:

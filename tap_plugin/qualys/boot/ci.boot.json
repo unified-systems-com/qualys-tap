@@ -1,5 +1,10 @@
 {
   "version": 1,
+  "identity": {
+    "grid_id": "environment",
+    "secret_key": "environment",
+    "note": "Development and CI: TAP_GRID_ID and SECRET_KEY come from the environment, and no initializer runs (tap#1731)."
+  },
   "description": "qualys CI record (req-boot-bootstrap-ci-record): the stack this plugin's own tests run in, and the one claim per-plugin CI is allowed to make: that qualys is correct against the dependencies it DECLARES and nothing else. Install set is exactly the depends_on closure, pinned to released tags: computing_core (packages), compliance_core (the neutral finding and vulnerability record) and aws_core, which qualys declares optional (the EC2 instance it links to; req-qualys-ec2-link) and which validate_plugin --strict requires the record to install. The consumer flips the self entry to editable so the CHECKOUT under test runs, not the pinned revision. Population is empty: no step seeds data. DELIBERATELY EXCLUDED: every other plugin, all credentials, all required_secrets, and any population step that reaches the network (req-boot-bootstrap-ci-record-5).",
   "install": {
     "plugins": [
@@ -9,8 +14,8 @@
         "source": {
           "type": "git",
           "url": "https://github.com/unified-systems-com/computing-core-tap",
-          "rev": "v0.13.0",
-          "commit": "273aeb91d879758692980d1fb8e8f7ccd1e69ff8"
+          "rev": "v0.13.1",
+          "commit": "b41a1daeaa3899820e00a826546485ec2ddbe2cb"
         }
       },
       {
@@ -19,8 +24,8 @@
         "source": {
           "type": "git",
           "url": "https://github.com/unified-systems-com/compliance-core-tap",
-          "rev": "v0.9.0",
-          "commit": "aed0e369300c99d3cacb22f7bd498ee5e9e15de6"
+          "rev": "v0.9.3",
+          "commit": "0a1c25ab5747d93f412f42f118e3efb1f195bc14"
         }
       },
       {
@@ -29,8 +34,8 @@
         "source": {
           "type": "git",
           "url": "https://github.com/unified-systems-com/aws-core-tap",
-          "rev": "v0.10.2",
-          "commit": "6776bbfa9175ae42f8031ccfcf4718fcda6eaddc"
+          "rev": "v0.10.5",
+          "commit": "1ba8e7b69367072382827d70971465adcee4b5af"
         }
       },
       {
@@ -39,8 +44,8 @@
         "source": {
           "type": "git",
           "url": "https://github.com/unified-systems-com/qualys-tap",
-          "rev": "v0.17.0",
-          "commit": "f4cda96ec7df5c1798e15c49db0f0ad72767c77f"
+          "rev": "v0.18.0",
+          "commit": "479975ec71040c6c9fb2616bee88fec4ca9604ba"
         }
       }
     ]

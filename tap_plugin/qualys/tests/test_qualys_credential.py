@@ -20,7 +20,7 @@ GATEWAY = "https://gateway.qg2.apps.qualys.com"
 
 
 def _data(**overrides: Any) -> dict[str, Any]:
-    data: dict[str, Any] = {"api_host": HOST, "gateway_host": GATEWAY, "username": USER, "password": PASSWORD}
+    data: dict[str, Any] = {"instance_name": "acme-prod", "api_host": HOST, "gateway_host": GATEWAY, "username": USER, "password": PASSWORD}
     data.update(overrides)
     return {k: v for k, v in data.items() if v is not None}
 
@@ -87,8 +87,10 @@ class TestRefused:
         "data",
         # A run setting in the envelope is refused: it belongs to the run configuration (req-qualys-run-configuration).
         # The gateway host is required: it is declared, never derived from the API host (req-qualys-account-token).
+        # The name is required, with no default (owner ruling IR1), and holds no path or space.
         [_data(extra="x"), _data(password=None), _data(gateway_host=None), _data(ca_bundle="relative.pem"), _data(subscription="acme-prod"),
-         _data(scope={"tag_ids": [2]}), _data(sources={"tags": False})],
+         _data(scope={"tag_ids": [2]}), _data(sources={"tags": False}), _data(instance_name=None), _data(instance_name=""),
+         _data(instance_name="acme prod"), _data(instance_name="-acme")],
     )
     def test_strict_schema(self, tmp_path: Path, data: dict[str, Any]) -> None:
         _write(tmp_path, "acme", data)
@@ -141,7 +143,6 @@ class TestNeverEchoed:
 
 def _settings(**overrides: Any) -> dict[str, Any]:
     settings: dict[str, Any] = {
-        "subscription": "acme-prod",
         "scope": {"by": "all", "max_days_since_last_vm_scan": None},
         "sources": {"detections": True, "knowledgebase": True, "tags": True, "host_assets": False},
         "integrations": {"aws": False, "aws_network_owner": "unknown"},
@@ -154,17 +155,26 @@ def _settings(**overrides: Any) -> dict[str, Any]:
 
 @pytest.mark.spec("req-qualys-run-configuration-2")
 class TestSettings:
-    def test_the_label_and_the_credential_host_key_the_subscription(self) -> None:
-        sub = cred.subscription_from_settings(_settings(), HOST)
-        assert sub.label == "acme-prod" and sub.key == subscription_key(HOST, "acme-prod")
+    def test_the_envelope_name_alone_keys_the_subscription(self) -> None:
+        # Owner rulings IR1, IR2: the envelope's instance_name is the whole key; no host is in it.
+        sub = cred.subscription_from_settings(_settings(), "acme-prod")
+        assert sub.instance_name == "acme-prod" and sub.key == subscription_key("acme-prod")
         assert sub.standing_scope == {} and sub.networks is None and sub.integrations == {"aws": False}
 
-    def test_two_host_spellings_give_one_key(self) -> None:
-        assert cred.subscription_from_settings(_settings(), HOST).key == cred.subscription_from_settings(_settings(), "https://qualysapi.qg2.apps.qualys.com").key
+    def test_settings_naming_the_subscription_are_refused(self) -> None:
+        # Configurations never restate the destination (IR2): a version 4 setting named subscription is unknown.
+        with pytest.raises(cred.SettingsError, match="additionalProperties"):
+            cred.subscription_from_settings(_settings(subscription="acme-prod"), "acme-prod")
+
+    def test_version_3_settings_with_a_label_are_refused_not_migrated(self) -> None:
+        # The step to version 4 refuses rather than drop the label, naming where it goes (owner ruling IR1).
+        with pytest.raises(ValueError, match="instance_name"):
+            cred.settings_3_to_4({**_settings(), "subscription": "acme-prod"})
+        assert cred.settings_3_to_4(_settings()) == _settings()
 
     @pytest.mark.parametrize(("scope", "standing"), [({"by": "tags", "tag_ids": [9, 3], "exclude_tag_ids": [], "max_days_since_last_vm_scan": None}, {"tag_ids": [3, 9]}), ({"by": "asset_groups", "asset_group_ids": [4], "max_days_since_last_vm_scan": None}, {"asset_group_ids": [4]})])
     def test_scope(self, scope: dict[str, Any], standing: dict[str, list[int]]) -> None:
-        sub = cred.subscription_from_settings(_settings(scope=scope), HOST)
+        sub = cred.subscription_from_settings(_settings(scope=scope), "acme-prod")
         assert sub.standing_scope == standing
         # A caller changing what it was handed changes nothing the settings hold.
         sub.standing_scope.clear()
@@ -172,30 +182,30 @@ class TestSettings:
 
     def test_declared_networks(self) -> None:
         networks = {"mode": "declared", "default": "corp", "vpcs": {"vpc-0123456789abcdef0": "prod"}}
-        assert cred.subscription_from_settings(_settings(networks=networks), HOST).networks == {"default": "corp", "vpcs": {"vpc-0123456789abcdef0": "prod"}}
+        assert cred.subscription_from_settings(_settings(networks=networks), "acme-prod").networks == {"default": "corp", "vpcs": {"vpc-0123456789abcdef0": "prod"}}
 
     @pytest.mark.parametrize(
         "settings",
         [
             # Every setting is required: nothing is inferred from absence (explicit over silent defaults).
-            _settings(subscription=None), _settings(scope=None), _settings(sources=None), _settings(integrations=None), _settings(networks=None),
+            _settings(scope=None), _settings(sources=None), _settings(integrations=None), _settings(networks=None),
             _settings(sources={"detections": True}), _settings(integrations={}), _settings(scope={}), _settings(scope={"by": "tags", "exclude_tag_ids": [], "max_days_since_last_vm_scan": None}),
-            _settings(scope={"by": "tags", "tag_ids": [], "exclude_tag_ids": [], "max_days_since_last_vm_scan": None}), _settings(networks={"mode": "declared"}), _settings(subscription="has space"),
+            _settings(scope={"by": "tags", "tag_ids": [], "exclude_tag_ids": [], "max_days_since_last_vm_scan": None}), _settings(networks={"mode": "declared"}),
             _settings(extra="x"), _settings(account=None), _settings(account={}), _settings(account={"source": "header"}),
         ],
     )
     def test_strict_schema(self, settings: dict[str, Any]) -> None:
         with pytest.raises(cred.SettingsError, match="settings do not match"):
-            cred.subscription_from_settings(settings, HOST)
+            cred.subscription_from_settings(settings, "acme-prod")
 
     @pytest.mark.spec("req-qualys-account-token-3")
     @pytest.mark.parametrize("source", cred.ACCOUNT_SOURCES)
     def test_the_account_source_is_carried_as_declared(self, source: str) -> None:
-        assert cred.subscription_from_settings(_settings(account={"source": source}), HOST).account_source == source
+        assert cred.subscription_from_settings(_settings(account={"source": source}), "acme-prod").account_source == source
 
     def test_every_source_off_is_refused(self) -> None:
         with pytest.raises(cred.SettingsError, match="nothing to read"):
-            cred.subscription_from_settings(_settings(sources=dict.fromkeys(cred.SOURCES, False)), HOST)
+            cred.subscription_from_settings(_settings(sources=dict.fromkeys(cred.SOURCES, False)), "acme-prod")
 
 
 @pytest.mark.parametrize("path", [cred.SCHEMA_PATH, cred.SETTINGS_SCHEMA_PATH])
@@ -213,10 +223,31 @@ def test_every_schema_field_is_described(path: Path) -> None:
     walk(schema, "data")
 
 
-def test_the_liveness_fields_are_not_masked() -> None:
-    # The API host, the gateway host and the CA bundle are what a liveness check needs; the masker leaves only these readable.
+def test_the_liveness_fields_and_the_name_are_not_masked() -> None:
+    # The API host, the gateway host and the CA bundle are what a liveness check needs, and the name and the hosts
+    # appear in reports (owner ruling IR7); the masker leaves only these readable.
     props = json.loads(cred.SCHEMA_PATH.read_text())["properties"]
-    assert {name for name, sub in props.items() if sub.get("x-tap-secret") is False} == {"api_host", "gateway_host", "ca_bundle"}
+    assert {name for name, sub in props.items() if sub.get("x-tap-secret") is False} == {"instance_name", "api_host", "gateway_host", "ca_bundle"}
+
+
+def test_the_instance_marks() -> None:
+    # One name, two addresses, nothing invariant (owner rulings IR1-IR3; tap req-tap-cares-secrets-instance): core
+    # requires envelopes naming one instance to agree on its addresses, and the configuration keeps the networks (ID2).
+    props = json.loads(cred.SCHEMA_PATH.read_text())["properties"]
+    marks = {name: sub["x-tap-instance"] for name, sub in props.items() if "x-tap-instance" in sub}
+    assert marks == {"instance_name": "name", "api_host": "address", "gateway_host": "address"}
+
+
+def test_core_accepts_the_marks() -> None:
+    # The declaration check core runs when the collector registers (req-tap-cares-secrets-instance-1).
+    from tap_cares.instance_identity import fields_for
+    from tap_cares.run_configuration import assert_config_schema
+
+    from tap_plugin.qualys.collectors.qualys_collector import QualysCollector
+
+    assert_config_schema(QualysCollector)
+    fields = fields_for(cred.KIND)
+    assert fields is not None and fields.name == "instance_name"
 
 
 def test_the_example_template_validates() -> None:

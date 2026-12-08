@@ -141,8 +141,10 @@ class GridView(Protocol):
 class Run:
     """The facts about one collection that are not in its pages."""
 
+    #: The API host the run reached the subscription at, canonical; recorded as last reached, never keyed (IR2).
     api_host: str
-    label: str
+    #: The subscription's name, from the envelope (live) or ``--instance-name`` (file); the whole key (IR1).
+    instance_name: str
     source: str
     read_kind: str
     started_at: datetime
@@ -155,6 +157,10 @@ class Run:
     export_created_at: str | None = None
     run_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     # A live run's own facts (req-qualys-probe, req-qualys-detection-read); a file run leaves them unset.
+    #: The gateway host the envelope names, canonical; None for a file run, which names none.
+    gateway_host: str | None = None
+    #: The account core confirmed as ``<source>:<id>`` (req-qualys-account-token); None when none was confirmed.
+    account: str | None = None
     probe: dict[str, Any] | None = None
     window_start: datetime | None = None
     window_end: datetime | None = None
@@ -200,6 +206,9 @@ class Result:
     subscription_held: dict[str, Any] = field(default_factory=dict)
     #: Nodes this run retires, as GRIFT ``deletes`` targets: the seal carries them (``shared_host.retirements``).
     retirements: list[dict[str, Any]] = field(default_factory=list)
+    #: Each host that differs from where the subscription was last reached, as ``{field, was, now}``; empty when
+    #: none did. Any entry resolves nothing by absence for the run (owner rulings IR4, ID3, ID5).
+    identity_drift: list[dict[str, str]] = field(default_factory=list)
 
     def count(self, name: str, n: int = 1) -> None:
         self.counters[name] = self.counters.get(name, 0) + n
@@ -303,7 +312,7 @@ def _tags(key: str, run: Run, grid: GridView, result: Result) -> None:
                 result.count("tag_children")
             else:
                 result.count("tag_children_not_listed")
-    if not run.tags_complete or result.counters.get("tags_unkeyable"):
+    if not run.tags_complete or result.counters.get("tags_unkeyable") or result.identity_drift:
         return
     # A complete list states each tag's whole set of parents only when every tag's children list came back: a tag
     # whose list was not returned could be a parent nothing here shows. Otherwise the claims say partial.
@@ -498,7 +507,8 @@ def _neutral(key: str, grid: GridView, result: Result, run_detections: dict[str,
     # that skipped an entry, or met a host twice, cannot say it saw every detection behind a finding, so its claims
     # say partial and propose no removal (req-grid-reconcile-edge-authority: only complete licenses one).
     finding_dims = grid.default_dimensions(neutral.FINDING_TYPE)
-    whole = not result.partly_read_pages and not result.counters.get("hosts_repeated") and not result.counters.get("detections_unkeyable")
+    whole = (not result.partly_read_pages and not result.counters.get("hosts_repeated") and not result.counters.get("detections_unkeyable")
+             and not result.identity_drift)
     for grp in groups:
         ref = f"n:{grp.host_id}:{grp.cve}"
         first = min((t for d in grp.detections if (t := parse_time(d.first_found_datetime))), default=None)
@@ -560,12 +570,19 @@ def _link_ec2(wanted: dict[str, str], grid: GridView, result: Result, minted: se
 def decompose(run: Run, pages: list[DetectionPage], kb_pages: list[KnowledgeBasePage], grid: GridView) -> Result:
     """Every node and edge one run writes, from its pages and what the grid already holds."""
     result = Result()
-    key = derive_subscription_key(run.api_host, run.label)
+    key = derive_subscription_key(run.instance_name)
     warnings: list[dict[str, str]] = []
 
     # The subscription and the run.
     stored = grid.subscription(key)
     held = stored or {}
+    # Identity drift (owner rulings IR4, ID3, ID5; req-qualys-identity-drift): a host that differs from where the
+    # subscription was last reached. Compared only where both sides are known: a first run, or a file run, which
+    # names no gateway, is not drift.
+    for name, now in (("last_reached_api_host", run.api_host), ("last_reached_gateway_host", run.gateway_host)):
+        was = held.get(name)
+        if was is not None and now is not None and was != now:
+            result.identity_drift.append({"field": name, "was": was, "now": now})
     # The scope a complete read is judged against is the one the grid already holds. A run that brings a
     # new standing scope records it, but the first read under a changed scope withdraws nothing
     # (req-qualys-states), so a run can never authorise its own withdrawals by changing the scope.
@@ -590,12 +607,26 @@ def decompose(run: Run, pages: list[DetectionPage], kb_pages: list[KnowledgeBase
         if reason:
             read_kind = NARROWER
             warnings.append({"code": "READ_KIND_DOWNGRADED", "detail": reason})
+    if result.identity_drift:
+        # Everything read is written, but nothing is resolved by absence: no withdrawal, no complete read, no
+        # watermark, and the standing scope stays as held (owner ruling ID3).
+        moved = "; ".join(f"{d['field']} was {d['was']}, now {d['now']}" for d in result.identity_drift)
+        warnings.append({"code": "IDENTITY_DRIFT", "detail": f"the subscription was reached somewhere new ({moved})"})
+        if read_kind != NARROWER:
+            read_kind = NARROWER
+            warnings.append({"code": "READ_KIND_DOWNGRADED", "detail": "identity drift: this run resolves nothing by absence"})
+    if result.identity_drift and stored is not None:
+        standing_now = held.get("standing_scope")
+    else:
+        standing_now = run.standing_scope if run.standing_scope is not None else held.get("standing_scope")
     sub_fields = {
         **{k: v for k, v in held.items() if k in QualysSubscription.FIELD_CRUD_SCHEMA},
-        "api_host": run.api_host,
-        "subscription_label": run.label,
+        "instance_name": run.instance_name,
+        "last_reached_api_host": run.api_host,
+        "last_reached_gateway_host": run.gateway_host if run.gateway_host is not None else held.get("last_reached_gateway_host"),
+        "last_account": run.account if run.account is not None else held.get("last_account"),
         "subscription_key": key,
-        "standing_scope": run.standing_scope if run.standing_scope is not None else held.get("standing_scope"),
+        "standing_scope": standing_now,
         "watermark": held.get("watermark"),
         "last_complete_read_at": held.get("last_complete_read_at"),  # set below, once the read proves complete
         "detection_api_version": "6.0",
@@ -609,7 +640,7 @@ def decompose(run: Run, pages: list[DetectionPage], kb_pages: list[KnowledgeBase
         **sub_fields,
         "standing_scope": held.get("standing_scope") if stored is not None else None,
     }
-    sub_node = envelope("sub", QualysSubscription, run.label, sub_fields)
+    sub_node = envelope("sub", QualysSubscription, run.instance_name, sub_fields)
     result.nodes.append(sub_node)
 
     # Hosts and detections.
@@ -770,10 +801,10 @@ def decompose(run: Run, pages: list[DetectionPage], kb_pages: list[KnowledgeBase
 def document(result: Result, run: Run) -> dict[str, Any]:
     """The GRIFT document for one run: a single batch holding every node and edge it writes.
 
-    A big run cannot be written this way: core locks every natural key of a batch until it commits
-    (unified-systems-com/tap#1348). The collector and the file load write :func:`documents` instead.
+    The collector and the file load write :func:`documents` instead, for bounded memory and a smaller failure
+    unit (req-qualys-chunked-write).
     """
-    return _document(run, f"Qualys {run.source} read", f"One {result.read_kind or run.read_kind} read of Qualys subscription {run.label}, from {run.source}.",
+    return _document(run, f"Qualys {run.source} read", f"One {result.read_kind or run.read_kind} read of Qualys subscription {run.instance_name}, from {run.source}.",
                      {"run_id": run.run_id, "counters": result.counters}, result.nodes, result.edges, result.authority, result.retirements)
 
 
@@ -814,8 +845,9 @@ _SHARED_TYPES = frozenset({QualysQid.ENTITY_TYPE, neutral.VULNERABILITY_TYPE, ne
 def documents(result: Result, run: Run, *, max_keys: int | None = None) -> list[dict[str, Any]]:
     """The run as a sequence of GRIFT documents, one batch each, each its own transaction (req-qualys-chunked-write).
 
-    WORKAROUND(unified-systems-com/tap#1348): core locks every natural key of a batch until it commits, so a
-    big run written as one batch exhausts Postgres's lock table. In order:
+    The parts once kept Postgres's lock table from filling (unified-systems-com/tap#1348, fixed in tap 0.6.4); they
+    stay for bounded memory, a refused batch that loses one part rather than the run, and phases a parallel import
+    can fan out (unified-systems-com/qualys-tap#134). In order:
 
     1. the opening: the run, not yet finished, and the subscription only when the grid does not hold it yet, so an
        opening never rewrites a subscription's watermark, last complete read or standing scope;
@@ -832,7 +864,7 @@ def documents(result: Result, run: Run, *, max_keys: int | None = None) -> list[
     max_keys = CHUNK_KEYS if max_keys is None else max_keys
     hub_nodes = {n["entity"]["ref"]: n for n in result.nodes if n["entity"]["ref"] in _HUBS}
     sub, the_run = hub_nodes["sub"], hub_nodes["run"]
-    sub_key = {"api_host": sub["node"]["api_host"], "subscription_label": sub["node"]["subscription_label"]}
+    sub_key = {"instance_name": sub["node"]["instance_name"]}
     withdrawn = [n for n in result.nodes if n["entity"]["ref"] not in _HUBS and n["node"].get("withdrawn_in_run") == run.run_id]
     withdrawn_refs = {n["entity"]["ref"] for n in withdrawn}
     seal_refs = set(_HUBS) | withdrawn_refs
@@ -937,11 +969,11 @@ def documents(result: Result, run: Run, *, max_keys: int | None = None) -> list[
         opening_edges = hub_edges
     total = len(chunks) + 2
     data = {"run_id": run.run_id, "counters": result.counters}
-    out = [_document(run, f"Qualys {run.source} read, part 1 of {total} (opening)", f"The opening of a {result.read_kind or run.read_kind} read of Qualys subscription {run.label}: the subscription as held, and the run, not yet finished.",
+    out = [_document(run, f"Qualys {run.source} read, part 1 of {total} (opening)", f"The opening of a {result.read_kind or run.read_kind} read of Qualys subscription {run.instance_name}: the subscription as held, and the run, not yet finished.",
                      {**data, "part": 1, "parts": total}, opening_nodes, opening_edges, [])]
     for number, chunk in enumerate(chunks):
-        out.append(_document(run, f"Qualys {run.source} read, part {number + 2} of {total}", f"Part {number + 2} of a read of Qualys subscription {run.label}.",
+        out.append(_document(run, f"Qualys {run.source} read, part {number + 2} of {total}", f"Part {number + 2} of a read of Qualys subscription {run.instance_name}.",
                              {**data, "part": number + 2, "parts": total}, chunk["nodes"], chunk["edges"], claims[number]))
-    out.append(_document(run, f"Qualys {run.source} read, part {total} of {total} (seal)", f"The seal of a {result.read_kind or run.read_kind} read of Qualys subscription {run.label}: the watermark, the withdrawals and the finished run.",
+    out.append(_document(run, f"Qualys {run.source} read, part {total} of {total} (seal)", f"The seal of a {result.read_kind or run.read_kind} read of Qualys subscription {run.instance_name}: the watermark, the withdrawals and the finished run.",
                          {**data, "part": total, "parts": total}, [sub, *withdrawn, the_run], hub_edges + seal_edges, seal_claims, result.retirements))
     return out

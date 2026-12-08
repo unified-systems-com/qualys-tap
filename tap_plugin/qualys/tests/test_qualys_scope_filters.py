@@ -20,7 +20,6 @@ NOW = datetime(2026, 11, 29, 12, tzinfo=UTC)
 
 def _settings(scope: dict[str, Any]) -> dict[str, Any]:
     return {
-        "subscription": "acme-prod",
         "scope": scope,
         "sources": {"detections": True, "knowledgebase": True, "tags": True, "host_assets": False},
         "integrations": {"aws": False, "aws_network_owner": "unknown"},
@@ -52,15 +51,15 @@ class TestBothDeclared:
     )
     def test_a_scope_missing_a_filter_or_with_a_bad_age_is_refused(self, scope: dict[str, Any]) -> None:
         with pytest.raises(cred.SettingsError, match="settings do not match"):
-            cred.subscription_from_settings(_settings(scope), HOST)
+            cred.subscription_from_settings(_settings(scope), "acme-prod")
 
     def test_both_are_carried_on_the_standing_scope(self) -> None:
-        sub = cred.subscription_from_settings(_settings(_tags(exclude_tag_ids=[9, 5], max_days_since_last_vm_scan=30)), HOST)
+        sub = cred.subscription_from_settings(_settings(_tags(exclude_tag_ids=[9, 5], max_days_since_last_vm_scan=30)), "acme-prod")
         assert sub.standing_scope == {"tag_ids": [3, 7], "exclude_tag_ids": [5, 9], "max_days_since_last_vm_scan": 30}
 
     def test_an_age_works_with_every_scope(self) -> None:
         for scope, kind in (({"by": "all"}, None), ({"by": "asset_groups", "asset_group_ids": [4]}, "asset_group_ids")):
-            standing = cred.subscription_from_settings(_settings({**scope, "max_days_since_last_vm_scan": 14}), HOST).standing_scope
+            standing = cred.subscription_from_settings(_settings({**scope, "max_days_since_last_vm_scan": 14}), "acme-prod").standing_scope
             assert standing["max_days_since_last_vm_scan"] == 14 and (kind is None or kind in standing)
 
 
@@ -69,16 +68,16 @@ class TestExclusionNeedsTags:
     @pytest.mark.parametrize("scope", [{"by": "all"}, {"by": "asset_groups", "asset_group_ids": [4]}])
     def test_exclusion_without_a_tag_scope_is_refused_with_the_reason(self, scope: dict[str, Any]) -> None:
         with pytest.raises(cred.SettingsError, match="needs scope by tags"):
-            cred.subscription_from_settings(_settings({**scope, "exclude_tag_ids": [], "max_days_since_last_vm_scan": None}), HOST)
+            cred.subscription_from_settings(_settings({**scope, "exclude_tag_ids": [], "max_days_since_last_vm_scan": None}), "acme-prod")
 
     @pytest.mark.parametrize("scope", [_tags(max_days_since_last_vm_scan=30.0), _tags(tag_ids=[3.0]), _tags(exclude_tag_ids=[5.0])])
     def test_a_number_with_a_fraction_is_refused_before_it_reaches_the_transport(self, scope: dict[str, Any]) -> None:
         with pytest.raises(cred.SettingsError, match="not a whole integer"):
-            cred.subscription_from_settings(_settings(scope), HOST)
+            cred.subscription_from_settings(_settings(scope), "acme-prod")
 
     def test_a_tag_both_included_and_excluded_is_refused(self) -> None:
         with pytest.raises(cred.SettingsError, match="also includes"):
-            cred.subscription_from_settings(_settings(_tags(exclude_tag_ids=[3])), HOST)
+            cred.subscription_from_settings(_settings(_tags(exclude_tag_ids=[3])), "acme-prod")
 
     def test_the_url_builder_refuses_exclusion_without_inclusion(self) -> None:
         with pytest.raises(ValueError, match="need included tags"):
@@ -95,7 +94,7 @@ class TestSentAsQualysParameters:
         check_url(url, HOST)
 
     def test_neither_is_sent_when_it_does_not_filter(self) -> None:
-        standing = cred.subscription_from_settings(_settings(_tags()), HOST).standing_scope
+        standing = cred.subscription_from_settings(_settings(_tags()), "acme-prod").standing_scope
         query = _query(live.detection_url(HOST, standing, None))
         assert not {"tag_exclude_selector", "tag_set_exclude", "max_days_since_last_vm_scan"} & set(query)
 
@@ -114,17 +113,17 @@ class TestRecordedOnlyWhenFiltering:
     HELD = {"watermark": "2026-11-29T00:00:00+00:00", "last_complete_read_at": "2026-11-28T00:00:00+00:00", "standing_scope": {"tag_ids": [3, 7]}}
 
     def test_a_subscription_recorded_before_the_filters_plans_a_window(self) -> None:
-        standing = cred.subscription_from_settings(_settings(_tags()), HOST).standing_scope
+        standing = cred.subscription_from_settings(_settings(_tags()), "acme-prod").standing_scope
         assert live.plan(self.HELD, standing, NOW).read_kind == WINDOW
 
     @pytest.mark.parametrize("change", [{"max_days_since_last_vm_scan": 30}, {"exclude_tag_ids": [5]}])
     def test_declaring_a_filter_is_a_scope_change(self, change: dict[str, Any]) -> None:
-        standing = cred.subscription_from_settings(_settings(_tags(**change)), HOST).standing_scope
+        standing = cred.subscription_from_settings(_settings(_tags(**change)), "acme-prod").standing_scope
         assert live.plan(self.HELD, standing, NOW).read_kind == COMPLETE
 
     def test_changing_the_age_is_a_scope_change(self) -> None:
         held = {**self.HELD, "standing_scope": {"tag_ids": [3, 7], "max_days_since_last_vm_scan": 30}}
-        standing = cred.subscription_from_settings(_settings(_tags(max_days_since_last_vm_scan=60)), HOST).standing_scope
+        standing = cred.subscription_from_settings(_settings(_tags(max_days_since_last_vm_scan=60)), "acme-prod").standing_scope
         assert live.plan(held, standing, NOW).read_kind == COMPLETE
 
 
@@ -135,7 +134,7 @@ class TestAgedOutHostWithdrawn:
 
     def _run(self) -> Run:
         # A live read records the standing scope it sent as its applied filter (live.read).
-        return Run(api_host=FILE_HOST, label="acme", source="live", read_kind=COMPLETE, started_at=NOW, read_at=NOW,
+        return Run(api_host=FILE_HOST, instance_name="acme", source="live", read_kind=COMPLETE, started_at=NOW, read_at=NOW,
                    applied_filter=dict(self.SCOPE), standing_scope=dict(self.SCOPE))
 
     def test_a_complete_read_under_the_age_withdraws_a_host_it_no_longer_returns(self) -> None:

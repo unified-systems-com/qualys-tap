@@ -43,7 +43,7 @@ from tap_plugin.qualys.models import QualysDetection, QualysHost, QualysScanRun,
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 HOST = "https://qualysapi.qg2.apps.qualys.com"
-KEY = subscription_key(HOST, "acme-prod")
+KEY = subscription_key("acme-prod")
 PASSWORD = "".join(["live", "-", "test", "-", "pw"])
 
 
@@ -124,7 +124,7 @@ def _collector(monkeypatch: pytest.MonkeyPatch, router: Router) -> QualysCollect
     config = runconfig.config()
     collector = QualysCollector(config)
     # Core's own context, as a run gets it; `collector.run()` runs against it and the test reads it afterwards.
-    collector.ctx = CollectionContext(config, collector_class=QualysCollector, registry_key="qualys")
+    collector.ctx = CollectionContext(config, collector_class=QualysCollector, registry_key="qualys", run=None)
 
     def submit(doc: dict[str, Any]) -> Any:
         imported = grift_import(doc)
@@ -139,7 +139,7 @@ def _collector(monkeypatch: pytest.MonkeyPatch, router: Router) -> QualysCollect
 def _bare(config: Any) -> QualysCollector:
     """A collector with no transport seam, run against core's context like _collector's."""
     collector = QualysCollector(config)
-    collector.ctx = CollectionContext(config, collector_class=QualysCollector, registry_key="qualys")
+    collector.ctx = CollectionContext(config, collector_class=QualysCollector, registry_key="qualys", run=None)
     collector.run = lambda: QualysCollector.run(collector, collector.ctx)  # type: ignore[method-assign]
     return collector
 
@@ -507,30 +507,44 @@ class PoweredBy(Router):
         return status, body, {**headers, "X-Powered-By": self.value}
 
 
+def _recorded(monkeypatch: pytest.MonkeyPatch, vendor_id: str | None, *, acknowledged: bool = False) -> None:
+    """What core's records say the instance ``acme-prod`` reported before: another configuration's latest run, or an
+    acknowledgement (``manage.py acknowledge_instance_id``); None for nothing recorded (a first run)."""
+    from tap_cares import instance_identity
+
+    other = {} if vendor_id is None or acknowledged else {"another-configuration": ("acme-prod", vendor_id, datetime(2026, 12, 1, tzinfo=UTC))}
+    monkeypatch.setattr(instance_identity, "_latest_per_configuration", lambda kind: other)
+    ack = (vendor_id, datetime(2026, 12, 1, tzinfo=UTC)) if acknowledged and vendor_id is not None else None
+    monkeypatch.setattr(instance_identity, "acknowledged", lambda kind, name: ack)
+
+
 @pytest.mark.django_db
 @pytest.mark.spec("req-qualys-run-configuration-5")
 class TestAccount:
-    """req-qualys-run-configuration-5, req-tap-cares-runconfig-credential-6."""
+    """req-qualys-run-configuration-5, req-qualys-account-token; owner rulings IR5, ID6 (tap req-tap-cares-secrets-instance)."""
 
     def test_the_reported_subscription_is_confirmed_before_any_batch(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
-        from tap_cares import run_record
-
-        monkeypatch.setattr(run_record, "previous_account_identity", lambda config: None)
+        _recorded(monkeypatch, None)
         collector = _collector(monkeypatch, PoweredBy())
-        submitted: list[str | None] = []
+        submitted: list[Any] = []
         real = collector.ctx.submit_grift
-        monkeypatch.setattr(collector.ctx, "submit_grift", lambda doc: (submitted.append(collector.ctx.account_identity), real(doc))[1])
+        monkeypatch.setattr(collector.ctx, "submit_grift", lambda doc: (submitted.append(collector.ctx.instance), real(doc))[1])
         collector.run()
-        assert collector.ctx.account_identity == f"powered_by:USPOD1:{SUB_UUID}"
-        assert submitted and set(submitted) == {f"powered_by:USPOD1:{SUB_UUID}"}
+        expected = ("qualys_api_credential", "acme-prod", f"powered_by:USPOD1:{SUB_UUID}")
+        assert collector.ctx.instance == expected
+        assert submitted and set(submitted) == {expected}
+        # The id is the install's (ID6), confirmed through confirm_instance alone: no per-configuration account check.
+        assert collector.ctx.account_identity is None
         assert "ACCOUNT_CONFIRMED" in _codes(collector, "info")
+        assert QualysSubscription.objects.get(subscription_key=KEY).last_account == f"powered_by:USPOD1:{SUB_UUID}"
 
-    def test_another_subscription_ends_the_run_misconfigured_before_any_write(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
-        from tap_cares import run_record
+    @pytest.mark.parametrize("acknowledged", [False, True], ids=["another-configuration", "acknowledged"])
+    def test_another_subscription_ends_the_run_misconfigured_before_any_write(self, secrets, monkeypatch: pytest.MonkeyPatch, acknowledged: bool) -> None:
+        from tap_cares.instance_identity import InstanceIdMismatchError
 
-        monkeypatch.setattr(run_record, "previous_account_identity", lambda config: "powered_by:USPOD1:00000000-0000-0000-0000-000000000000")
+        _recorded(monkeypatch, "powered_by:USPOD1:00000000-0000-0000-0000-000000000000", acknowledged=acknowledged)
         collector = _collector(monkeypatch, PoweredBy())
-        with pytest.raises(run_record.AccountMismatchError):
+        with pytest.raises(InstanceIdMismatchError, match="instance_id_mismatch"):
             collector.run()
         assert not QualysScanRun.objects.exists()
 
@@ -596,17 +610,16 @@ class TestAccountFromTheGatewayToken:
         return _collector(monkeypatch, router)
 
     def test_the_token_customer_is_confirmed_before_any_batch(self, gateway_config, monkeypatch: pytest.MonkeyPatch) -> None:
-        from tap_cares import run_record
-
-        monkeypatch.setattr(run_record, "previous_account_identity", lambda config: None)
+        _recorded(monkeypatch, None)
         router = Gateway()
         collector = self._collector(monkeypatch, router)
-        submitted: list[str | None] = []
+        submitted: list[Any] = []
         real = collector.ctx.submit_grift
-        monkeypatch.setattr(collector.ctx, "submit_grift", lambda doc: (submitted.append(collector.ctx.account_identity), real(doc))[1])
+        monkeypatch.setattr(collector.ctx, "submit_grift", lambda doc: (submitted.append(collector.ctx.instance), real(doc))[1])
         collector.run()
-        assert collector.ctx.account_identity == f"gateway_token:{CUSTOMER}"
-        assert submitted and set(submitted) == {f"gateway_token:{CUSTOMER}"}
+        expected = ("qualys_api_credential", "acme-prod", f"gateway_token:{CUSTOMER}")
+        assert collector.ctx.instance == expected
+        assert submitted and set(submitted) == {expected}
         # The header is there too, and is not consulted: the source is the configuration's, never a precedence.
         assert "ACCOUNT_CONFIRMED" in _codes(collector, "info")
         (login,) = [r for r in router.seen if (r.url or "").startswith(runconfig.GATEWAY)]
@@ -614,19 +627,20 @@ class TestAccountFromTheGatewayToken:
         check_gateway_auth(login.url or "", login.body, runconfig.GATEWAY)
 
     def test_another_customer_ends_the_run_misconfigured_before_any_write(self, gateway_config, monkeypatch: pytest.MonkeyPatch) -> None:
-        from tap_cares import run_record
+        from tap_cares.instance_identity import InstanceIdMismatchError
 
-        monkeypatch.setattr(run_record, "previous_account_identity", lambda config: "gateway_token:00000000-0000-0000-0000-000000000000")
-        with pytest.raises(run_record.AccountMismatchError):
+        _recorded(monkeypatch, "gateway_token:00000000-0000-0000-0000-000000000000")
+        with pytest.raises(InstanceIdMismatchError):
             self._collector(monkeypatch, Gateway()).run()
         assert not QualysScanRun.objects.exists()
 
     def test_a_header_identity_from_before_is_another_account(self, gateway_config, monkeypatch: pytest.MonkeyPatch) -> None:
-        # A source prefix keeps the two from ever comparing as one: switching source is a new secret_ref.
-        from tap_cares import run_record
+        # A source prefix keeps the two from ever comparing as one: switching source changes the recorded id, so it is
+        # refused like any other change until an operator acknowledges it (ID6).
+        from tap_cares.instance_identity import InstanceIdMismatchError
 
-        monkeypatch.setattr(run_record, "previous_account_identity", lambda config: f"powered_by:USPOD1:{SUB_UUID}")
-        with pytest.raises(run_record.AccountMismatchError):
+        _recorded(monkeypatch, f"powered_by:USPOD1:{SUB_UUID}")
+        with pytest.raises(InstanceIdMismatchError):
             self._collector(monkeypatch, Gateway()).run()
 
     @pytest.mark.spec("req-qualys-account-token-4")
@@ -673,7 +687,7 @@ def test_the_declaration_is_what_registration_accepts() -> None:
     from tap_cares.run_configuration import check_declaration
 
     declaration = check_declaration(QualysCollector)
-    assert declaration.configurable and declaration.schema_version == 3
+    assert declaration.configurable and declaration.schema_version == 4
     assert declaration.overlap_within_configuration is False and declaration.overlap_across_configurations is True
     assert set(declaration.secret_kinds) == {"qualys_api_credential"}
 
@@ -697,7 +711,7 @@ def test_a_live_run_lands_what_qualys_load_lands_for_the_same_pages(secrets, mon
     from tap_plugin.qualys.tests.test_qualys_load import make_archive
 
     def snapshot(label: str) -> tuple[Any, ...]:
-        key = subscription_key(HOST, label)
+        key = subscription_key(label)
         hosts = sorted(QualysHost.objects.filter(subscription_key=key).values_list("host_id", "state"))
         detections = sorted(QualysDetection.objects.filter(subscription_key=key).values_list("host_id", "qid", "unique_vuln_id", "state", "parse_state"))
         ids = set(QualysHost.objects.filter(subscription_key=key).values_list("entity_id", flat=True)) | set(
@@ -709,7 +723,7 @@ def test_a_live_run_lands_what_qualys_load_lands_for_the_same_pages(secrets, mon
     live_graph = snapshot("acme-prod")
     before = Entity.objects.count()
     archive = make_archive(tmp_path, pages=[_fixture("hld-ec2-assembled.xml"), _fixture("hld-documented.xml")])
-    call_command("qualys_load", str(archive), subscription="acme-file", stdout=io.StringIO())
+    call_command("qualys_load", str(archive), instance_name="acme-file", stdout=io.StringIO())
     assert Entity.objects.count() > before
     assert snapshot("acme-file") == live_graph
 

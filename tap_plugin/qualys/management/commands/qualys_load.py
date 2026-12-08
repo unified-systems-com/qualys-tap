@@ -1,4 +1,4 @@
-"""``manage.py qualys_load <archive.tgz> --subscription <label>`` (req-qualys-file-import).
+"""``manage.py qualys_load <archive.tgz> --instance-name <name>`` (req-qualys-file-import).
 
 Loads an export archive from ``tools/qualys-export`` onto the grid as the collector program actor. Prints what
 was written, or why nothing was. An archive is accepted or refused whole.
@@ -26,23 +26,24 @@ class Command(BaseCommand):
     def add_arguments(self, parser: CommandParser) -> None:
         parser.add_argument("archive", type=Path, help="The qualys-export-<time>.tgz file.")
         parser.add_argument(
-            "--subscription",
+            "--instance-name",
             required=True,
-            help="Your label for the Qualys subscription the archive came from; use the same label as its envelope, if any.",
+            help="The instance_name of the Qualys subscription the archive came from: the same name its envelope carries, "
+            "so a file load and a live run land on one subscription (owner ruling IR1).",
         )
 
     def handle(self, *args: Any, **options: Any) -> None:
         path: Path = options["archive"]
         if not path.is_file():
             raise CommandError(f"{path} is not a file")
-        label = options["subscription"].strip()
-        if not label:
-            raise CommandError("--subscription must not be empty")
+        instance_name = options["instance_name"].strip()
+        if not instance_name:
+            raise CommandError("--instance-name must not be empty")
         with acting_as(get_builtin_actor(COLLECTOR)):
             try:
                 loaded = load_archive(
                     path,
-                    label,
+                    instance_name,
                     grid=GridStore(),
                     already_loaded=_already_loaded,
                     newest_read_time=newest_read_time,

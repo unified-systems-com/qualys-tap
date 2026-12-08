@@ -18,9 +18,9 @@ from tap_grid.services import create_edge, create_node
 from tap_plugin.qualys.identity import subscription_key
 
 HOST = "https://qualysapi.qg2.apps.qualys.com"
-SUB = subscription_key(HOST, "acme-prod")
+SUB = subscription_key("acme-prod")
 
-SUBSCRIPTION = {"api_host": HOST, "subscription_label": "acme-prod", "subscription_key": SUB}
+SUBSCRIPTION = {"instance_name": "acme-prod", "last_reached_api_host": HOST, "subscription_key": SUB}
 RUN = {"subscription_key": SUB, "run_id": "run-1", "source": "api"}
 QHOST = {
     "subscription_key": SUB,
@@ -105,10 +105,11 @@ class TestNodes:
         "bad",
         [
             {"subscription_key": "bogus"},
-            {"subscription_key": subscription_key(HOST, "other-label")},
-            {"api_host": "https://QualysAPI.qg2.apps.qualys.com", "subscription_key": subscription_key(HOST, "acme-prod")},
+            {"subscription_key": subscription_key("other-name")},
+            {"last_reached_api_host": "https://QualysAPI.qg2.apps.qualys.com"},
+            {"last_reached_gateway_host": "https://Gateway.qg2.apps.qualys.com"},
         ],
-        ids=["not-a-key", "another-label", "host-not-canonical"],
+        ids=["not-a-key", "another-name", "host-not-canonical", "gateway-not-canonical"],
     )
     def test_subscription_key_must_be_derived(self, bad: dict) -> None:
         assert not create_node("qualys__qualys_subscription", {**SUBSCRIPTION, **bad}).success

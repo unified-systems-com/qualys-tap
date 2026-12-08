@@ -26,7 +26,7 @@ from tap_plugin.qualys.models import QualysDetection, QualysHost, QualysQid, Qua
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 VENDOR = Path(__file__).resolve().parent / "vendor"
 HOST = "https://qualysapi.qg2.apps.qualys.com"
-KEY = subscription_key(HOST, "acme")
+KEY = subscription_key("acme")
 
 
 def _fixture(name: str) -> bytes:
@@ -155,7 +155,7 @@ class TestArchiveRefused:
 
 def _load(path: Path) -> str:
     out = io.StringIO()
-    call_command("qualys_load", str(path), subscription="acme", stdout=out)
+    call_command("qualys_load", str(path), instance_name="acme", stdout=out)
     return out.getvalue()
 
 
@@ -164,7 +164,7 @@ class TestLoad:
     def test_lands_on_the_grid(self, tmp_path: Path) -> None:
         output = _load(make_archive(tmp_path))
         assert "loaded run" in output
-        assert QualysSubscription.objects.get(subscription_key=KEY).api_host == HOST
+        assert QualysSubscription.objects.get(subscription_key=KEY).last_reached_api_host == HOST
         assert QualysHost.objects.get(subscription_key=KEY, host_id="1001").cloud_resource_id == "i-0abc123def4567890"
         assert QualysDetection.objects.filter(subscription_key=KEY).count() == 4
         assert QualysQid.objects.get(subscription_key=KEY, qid="6666666").kb_returned is True

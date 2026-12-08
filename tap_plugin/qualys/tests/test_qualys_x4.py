@@ -32,7 +32,7 @@ CVE = "CVE-2024-40780"
 
 def _load(path: Path) -> str:
     out = io.StringIO()
-    call_command("qualys_load", str(path), subscription="acme", stdout=out)
+    call_command("qualys_load", str(path), instance_name="acme", stdout=out)
     return out.getvalue()
 
 

@@ -1,11 +1,12 @@
 """The Qualys credential envelope and run settings: validation, canonical identity, discovery.
 
-A qualys run reads one run configuration (req-qualys-run-configuration): its settings say which subscription,
-what is in scope, what a run reads and what it may write; its ``secret_ref`` names one envelope of scope ``qualys``
-and kind ``qualys_api_credential``, which holds only the login and what a liveness check needs to reach it (the
-API host, the gateway host and CA bundle) (req-qualys-connection, req-tap-cares-runconfig-credential). This module is the
-consumer-side check the secrets spec leaves to the consumer (``req-tap-cares-secrets-validation``): it validates
-each against the plugin's own schema and derives the canonical API host and the subscription key.
+A qualys run reads one run configuration (req-qualys-run-configuration): its settings say what is in scope, what
+a run reads and what it may write; its ``secret_ref`` names one envelope of scope ``qualys`` and kind
+``qualys_api_credential``, which names the subscription (``instance_name``, the whole of its identity, owner ruling
+IR1) and holds the login and what a liveness check needs to reach it (the API host, the gateway host and CA
+bundle) (req-qualys-connection, req-tap-cares-runconfig-credential). This module is the consumer-side check the
+secrets spec leaves to the consumer (``req-tap-cares-secrets-validation``): it validates each against the plugin's
+own schema and derives the canonical hosts and the subscription key.
 
 These credentials have no scannable shape (a Qualys user name carries a subscription prefix but no issuer
 marker, and the password is free text), so no ``CredentialPattern`` is added; protection rests on the envelope
@@ -59,9 +60,11 @@ class CredentialError(Exception):
 
 @dataclass(frozen=True)
 class Credential:
-    """One validated login. ``repr`` names the envelope and host, never the user or password."""
+    """One validated login. ``repr`` names the envelope, instance and hosts, never the user or password."""
 
     qualified: str
+    #: The subscription's name (owner ruling IR1): not a secret (IR7).
+    instance_name: str
     api_host: str
     gateway_host: str
     ca_bundle: str | None
@@ -69,7 +72,8 @@ class Credential:
     _password: str = field(repr=False)
 
     def __repr__(self) -> str:
-        return f"Credential(qualified={self.qualified!r}, api_host={self.api_host!r}, gateway_host={self.gateway_host!r})"
+        return (f"Credential(qualified={self.qualified!r}, instance_name={self.instance_name!r}, "
+                f"api_host={self.api_host!r}, gateway_host={self.gateway_host!r})")
 
     @property
     def basic(self) -> tuple[str, str]:
@@ -79,9 +83,9 @@ class Credential:
 
 @dataclass(frozen=True)
 class Subscription:
-    """One run configuration's validated settings, keyed against its credential's API host."""
+    """One run configuration's validated settings, keyed by its envelope's ``instance_name``."""
 
-    label: str
+    instance_name: str
     key: str
     _scope: tuple[tuple[str, tuple[int, ...] | int], ...]
     _sources: tuple[tuple[str, bool], ...]
@@ -170,6 +174,7 @@ def _credential(qualified: str, scope: str, kind: str, raw: Mapping[str, Any]) -
             raise CredentialError(qualified, f"{name} has characters HTTP Basic auth cannot carry (Latin-1 only)") from None
     return Credential(
         qualified=qualified,
+        instance_name=data["instance_name"],
         api_host=host,
         gateway_host=gateway,
         ca_bundle=data.get("ca_bundle"),
@@ -213,8 +218,23 @@ def settings_2_to_3(settings: dict[str, Any]) -> dict[str, Any]:
     return settings
 
 
-def subscription_from_settings(settings: Mapping[str, Any], api_host: str) -> Subscription:
-    """Validate one run configuration's settings and key them against the credential's API host.
+def settings_3_to_4(settings: dict[str, Any]) -> dict[str, Any]:
+    """The run-configuration step from schema version 3 to 4 (owner rulings IR1, IR2): pure, never filling in.
+
+    Version 4 drops ``subscription``: the subscription is now the envelope's ``instance_name``. Settings that no
+    longer carry it pass through. Settings that do are refused, naming where it goes, because dropping it here
+    would let the run key its records on whatever name the envelope holds, a choice the operator never made.
+    """
+    if "subscription" in settings:
+        raise ValueError(
+            "subscription is no longer a run setting: put the same label in the envelope as instance_name, "
+            "then remove subscription from the configuration (owner ruling IR1)"
+        )
+    return settings
+
+
+def subscription_from_settings(settings: Mapping[str, Any], instance_name: str) -> Subscription:
+    """Validate one run configuration's settings and key them by the envelope's ``instance_name``.
 
     Raises SettingsError naming where the settings failed, never a value. Core validated the settings when the
     configuration was saved; this check is the run's own, so a run never reads on settings it cannot trust.
@@ -252,8 +272,8 @@ def subscription_from_settings(settings: Mapping[str, Any], api_host: str) -> Su
         scope.append((MAX_DAYS, declared[MAX_DAYS]))
     networks = data["networks"]
     return Subscription(
-        label=data["subscription"],
-        key=subscription_key(api_host, data["subscription"]),
+        instance_name=instance_name,
+        key=subscription_key(instance_name),
         _scope=tuple(scope),
         _sources=sources,
         _integrations=tuple((name, bool(data["integrations"][name])) for name in INTEGRATIONS),

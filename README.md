@@ -8,7 +8,7 @@ A read-only collector for Qualys VMDR, a plugin for [TAP](https://github.com/uni
 
 | Type | What it is |
 | --- | --- |
-| `qualys__qualys_subscription` | One Qualys subscription: its platform API host and the operator's label for it |
+| `qualys__qualys_subscription` | One Qualys subscription, named by its envelope's `instance_name`, with the hosts it was last reached at |
 | `qualys__qualys_scan_run` | One collection, live or from an export archive |
 | `qualys__qualys_host` | A machine as Qualys tracks it, linked to its EC2 instance |
 | `qualys__qualys_detection` | Qualys's assertion that a QID was found on a host |
@@ -39,6 +39,28 @@ scripts/spawn-session.sh <label> --from 'git+https://github.com/unified-systems-
 ```
 
 The in-package `ci` record (`tap_plugin/qualys/boot/ci.boot.json`) installs exactly the plugins this one depends on: `computing_core`, `compliance_core` and `aws_core`. Run the tests in that stack with `pytest --pyargs tap_plugin.qualys`.
+
+## Upgrading to v0.19.0
+
+v0.19.0 names each subscription by its envelope's `instance_name`, following TAP's instance-identity rules (IR1–IR7, 2026-12-07). Reload; don't rekey.
+
+- **What it needs.**
+  - TAP 0.7.1 or later.
+  - `computing-core-tap` 0.13.1 or later and `compliance-core-tap` 0.9.3 or later. If `aws_core` is installed, it must be v0.10.5 or later.
+- **Move the label into the envelope.** Each envelope gets a required `instance_name`: use the label the configuration's `subscription` held, such as `acme-prod`. Then remove `subscription` from each run configuration.
+  - The run configuration is now at schema version 4. A configuration that still carries `subscription` is marked invalid, naming where the label goes, and is left as it is until you edit it.
+  - Every envelope that logs in to one subscription uses the same `instance_name`, and the same `api_host` and `gateway_host`. Core refuses a run whose envelope disagrees with another of the same name.
+  - `manage.py qualys_load` takes `--instance-name` instead of `--subscription`. Use the envelope's name, so a file load and a live run land on one subscription.
+- **The name is the whole key.** The API host is no longer part of any key: it is recorded as where the subscription was last reached. Records written by earlier versions carry the old host-and-label key, so start a new database, or delete this plugin's data, and collect again.
+- **A run reached somewhere new resolves nothing by absence.** When the API or gateway host differs from the one the subscription was last reached at, the run writes everything it read, but withdraws nothing, sends no removal, and holds the watermark and standing scope. It warns `IDENTITY_DRIFT` and concludes partial with reason `identity_drift`. The next run compares against the new host, so it is complete again.
+- **A changed Qualys id is refused.** The id a run confirms (`gateway_token:<customerUuid>` or `powered_by:<POD_ID>:<SUB_UUID>`) is the install's id, and core now checks it across every configuration naming the instance. An id other than the recorded one ends the run misconfigured (`instance_id_mismatch`), with nothing written. That includes switching between `gateway_token` and `powered_by`. When the change is legitimate, acknowledge it:
+
+  ```bash
+  manage.py acknowledge_instance_id qualys_api_credential <instance_name> --id <new id> --as <your username> --reason "<why>"
+  ```
+
+  The operator needs `cares.configure`, `grid.read` and `grid.write`.
+- `networks` stays in the run configuration.
 
 ## Upgrading to the run report
 

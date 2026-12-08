@@ -39,17 +39,18 @@ class TestCanonicalApiHost:
 
 
 class TestDerivedKeys:
-    def test_subscription_key_is_a_json_array(self) -> None:
-        assert subscription_key("https://QUALYSAPI.qualys.com", "acme") == '["https://qualysapi.qualys.com","acme"]'
+    def test_subscription_key_is_a_json_array_of_the_name_alone(self) -> None:
+        # The name is the whole identity: no host is in the key (owner rulings IR1, IR2).
+        assert subscription_key("acme") == '["acme"]'
 
-    def test_two_labels_on_one_host_differ(self) -> None:
-        assert subscription_key("https://qualysapi.qualys.com", "a") != subscription_key("https://qualysapi.qualys.com", "b")
+    def test_two_names_differ(self) -> None:
+        assert subscription_key("a") != subscription_key("b")
 
     def test_framing_cannot_collide(self) -> None:
         # Concatenations match ("x.y" + "z" vs "x" + "y.z"); the encodings must not.
         assert neutral_source_key("x.y", "z", "CVE-1") != neutral_source_key("x", "y.z", "CVE-1")
         assert neutral_source_key("s", "1", "2|3") != neutral_source_key("s", "1|2", "3")
 
-    def test_empty_label_refused(self) -> None:
+    def test_empty_name_refused(self) -> None:
         with pytest.raises(ValueError):
-            subscription_key("https://qualysapi.qualys.com", "")
+            subscription_key("")

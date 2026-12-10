@@ -1,9 +1,11 @@
 """The shared computing_core host, and the software installed on it (req-qualys-installed-software).
 
-For each host whose software or interfaces the host asset search returned (``req-qualys-host-assets``), a run writes
-the machine as ``computing_core__host`` (created only where the grid holds none, with its key fields alone, the
-shared-fact rule), ``TRACKS_HOST__qualys`` from the Qualys host to it, and ``INSTALLS_PACKAGE__computing_core`` to
-each package Qualys reports installed, the package created with its key fields where absent.
+For every keyable host a run reads, a run writes the machine as ``computing_core__host`` (created only where the grid
+holds none, with its key fields alone, the shared-fact rule) and ``TRACKS_HOST__qualys`` from the Qualys host to it,
+whether or not host assets were read: the host is where the neutral finding is found (``FOUND_ON``, atc2 under George
+Q7a/Q8a, 2026-12-10; req-qualys-found-on). Where the host asset search returned its software or interfaces
+(``req-qualys-host-assets``), the run also writes ``INSTALLS_PACKAGE__computing_core`` to each package Qualys reports
+installed, the package created with its key fields where absent, and the host's interfaces, addresses and ports.
 
 The package's ecosystem comes from the host's OS, by the same rule the package-table parser uses (Debian and
 Ubuntu ``deb``, RPM distributions ``rpm``). An OS it cannot place writes no package, never a guessed one.
@@ -134,6 +136,12 @@ def retirements(hosts: Iterable[dict[str, Any]], assets: dict[str, dict[str, Any
     A Qualys host that now reports its EC2 instance, and whose ``aws-ec2`` host this run writes, had its
     ``qualys-host`` host written by an earlier run. Qualys is the only writer of that host type, so it retires it,
     and the interfaces it contains, which are keyed to it and would otherwise outlive it. Its edges end with it.
+
+    Only a run that rebuilds what the old host carried retires it: one that read this host's software or interfaces,
+    which it writes onto the new host. Any other run leaves the old host as it is, whatever its configuration: the old
+    host may hold inventory from an earlier host-assets run, or from another configuration of the same instance, and
+    nothing would rewrite it (PR #139 review, Grok and atc2). A configuration that never reads host assets therefore
+    keeps the old host beside the new one until a run that does moves it; its findings are found on the new host.
     """
     replaced = set()
     for host_id, (key, _) in run_records(hosts, subscription).items():
@@ -248,9 +256,14 @@ def packages_of(software: list[dict[str, Any]] | None, os_name: Any) -> list[tup
 
 
 def build(hosts: Iterable[dict[str, Any]], assets: dict[str, dict[str, Any]], grid: HostView, subscription: str,
-          networks: dict[str, Any] | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], dict[str, int]]:
+          networks: dict[str, Any] | None = None, *, ends: dict[str, tuple[tuple[str, str], dict[str, Any]]] | None = None
+          ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], dict[str, int]]:
     """Nodes, edges, authority claims and counters for the shared hosts, their interfaces, addresses and open ports,
-    and their installed software."""
+    and their installed software.
+
+    ``ends``, when given, is filled with each keyed Qualys host id's shared host: its key, and how an edge in this run
+    names it (``{"ref": ...}`` when this run creates it, ``{"key": ...}`` when the grid holds it), for the edges other
+    writers draw to it (the neutral finding's ``FOUND_ON``, the EC2 instance's ``REPRESENTS_HOST``)."""
     nodes: list[dict[str, Any]] = []
     edges: list[dict[str, Any]] = []
     claims: list[dict[str, Any]] = []
@@ -268,14 +281,14 @@ def build(hosts: Iterable[dict[str, Any]], assets: dict[str, dict[str, Any]], gr
     unkeyable = 0
     for host_id, (key, host) in run_records(hosts, subscription).items():
         asset = assets.get(host_id)
-        if asset is None or not _carries(asset):
-            continue  # nothing read this run that the shared host carries
         if key is None:
             unkeyable += 1  # a host id that is not digits, or a key longer than computing_core stores
             continue
         names.setdefault(key, _display_name(key, host))
         host_ids, packages = wanted.setdefault(key, ([], set()))
         host_ids.append(host["host_id"])
+        if not _carries(asset):
+            continue  # the host is written; this run read nothing it carries
         if asset.get("software") is not None:
             software_read.add(key)
             packages.update(packages_of(asset["software"], host.get("os")))
@@ -353,6 +366,9 @@ def build(hosts: Iterable[dict[str, Any]], assets: dict[str, dict[str, Any]], gr
         counters["packages_created"] = counters.get("packages_created", 0) + 1
     for key, (host_ids, packages) in sorted(wanted.items()):
         minted = key not in held_hosts
+        if ends is not None:
+            end = {"ref": _host_ref(key)} if minted else {"key": {"entity_type": HOST_TYPE, "key": _key_ref(key)}}
+            ends.update(dict.fromkeys(host_ids, (key, end)))
         if minted:
             # The shared-fact rule: key fields only, no dimension of this plugin's own.
             # The host type is identity, so it rides on the envelope's dimensions (key_dimensions.HOST_TYPE).

@@ -100,7 +100,8 @@ class TestOnTheGrid:
         qualys = QualysHost.objects.get(subscription_key=KEY, host_id="1001")
         assert Edge.objects.filter(edge_type=shared_host.TRACKS_HOST, from_entity_id=qualys.entity_id, to_entity_id=host.entity_id).exists()
         counters = QualysScanRun.objects.get(subscription_key=KEY).counters
-        assert counters["shared_hosts_created"] == 1 and counters["installs"] == 2
+        # The page's other host is written too, with no inventory: every keyed host is (req-qualys-found-on).
+        assert counters["shared_hosts_created"] == 2 and counters["installs"] == 2
 
     @pytest.mark.spec("req-qualys-installed-software-7")
     def test_a_package_both_a_detection_and_the_software_name_is_written_once(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -119,12 +120,15 @@ class TestOnTheGrid:
         host = _shared_host()
         assert (host.name, host.kind) == ("web-1", "virtual_machine")
         assert _installs() == {("web-1", "openssl 3.0.2-0ubuntu1.15"), ("web-1", "bash 5.1-6ubuntu1")}
-        assert "shared_hosts_created" not in QualysScanRun.objects.get(subscription_key=KEY).counters
+        assert QualysScanRun.objects.get(subscription_key=KEY).counters["shared_hosts_created"] == 1  # only the page's other host
 
     @pytest.mark.spec("req-qualys-installed-software-2")
-    def test_no_software_read_means_no_shared_host_and_no_installs(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_no_software_read_writes_the_host_and_no_installs(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
+        # The host is written from the detection read, key fields only, so its findings have somewhere to be found
+        # (atc2 under George Q7a/Q8a, 2026-12-10; req-qualys-found-on); with no software read it installs nothing.
         _collector(monkeypatch, _router(software="")).run()
-        assert not _host_model().objects.filter(stable_id=INSTANCE).exists() and not _installs()
+        host = _shared_host()
+        assert host is not None and host.kind is None and not _installs()
 
     @pytest.mark.spec("req-qualys-installed-software-3")
     def test_the_installs_claim_is_never_complete_on_a_shared_host(self) -> None:

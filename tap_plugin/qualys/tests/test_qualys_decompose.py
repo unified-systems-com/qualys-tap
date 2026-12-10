@@ -62,6 +62,14 @@ class FakeGrid:
     def ec2_instances(self, instance_ids) -> set[str] | None:
         return None if self.ec2 is None else set(self.ec2) & set(instance_ids)
 
+    # The shared host (req-qualys-found-on): written for every keyed host a run reads, so every run asks what the grid
+    # holds of it. Nothing is held here, so each host is created and named by ref.
+    def held_keys(self, entity_type: str, keys) -> set[tuple[str, ...]]:
+        return set()
+
+    def contained_interfaces(self, keys) -> dict:
+        return {}
+
 
 def _run(kind: str = COMPLETE, **kw: Any) -> Run:
     return Run(api_host=HOST, instance_name="acme", source="file", read_kind=kind, started_at=datetime(2026, 11, 20, 19, tzinfo=UTC), read_at=datetime(2026, 11, 20, 18, tzinfo=UTC), applied_filter={}, **kw)

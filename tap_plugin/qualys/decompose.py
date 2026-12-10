@@ -83,6 +83,8 @@ _PARSED_TIMES = {
 }
 _DETECTION_KEY = ("host_id", "qid", "unique_vuln_id")
 EC2_INSTANCE_TYPE = "aws_core__aws_ec2_instance"
+#: aws_core's instance-to-host edge, written behind integrations.aws (owner ruling Q9b; req-qualys-aws-6).
+REPRESENTS_HOST = "REPRESENTS_HOST__aws_core"
 
 
 class GridView(Protocol):
@@ -415,8 +417,13 @@ def _keyable(value: Any, model: type[dj_models.Model], name: str) -> bool:
     return isinstance(value, str) and value != "" and _fit(model, name, value)[1] is None
 
 
-def _neutral(key: str, grid: GridView, result: Result, run_detections: dict[str, list[neutral.Detection]], host_names: dict[str, str], vulns: dict[str, dict[str, Any]]) -> None:
+def _neutral(key: str, grid: GridView, result: Result, run_detections: dict[str, list[neutral.Detection]], host_names: dict[str, str], vulns: dict[str, dict[str, Any]],
+             host_ends: dict[str, tuple[tuple[str, str], dict[str, Any]]] | None = None) -> None:
     """The neutral findings, the shared vulnerability records and the package links (req-qualys-neutral, -package-link, -qid).
+
+    Each finding is found on its host: ``FOUND_ON`` to the shared computing_core host of its Qualys host, named by ref
+    when this run creates the host and by key when the grid holds it (``host_ends``; req-qualys-found-on). A Qualys host
+    with no shared host key gets no edge, so its finding reaches every host that installs the package (Q11a).
 
     A finding is computed over every detection the host has, not only this run's: a window read returns only
     what changed, and a finding is open while ANY detection naming its CVE on that host is open. This run's
@@ -527,7 +534,20 @@ def _neutral(key: str, grid: GridView, result: Result, run_detections: dict[str,
         if required:
             concerns["edge"]["properties"] = {"fixed_versions": [required]}
         result.edges.append(concerns)
-        result.authority.append(neutral.authority_claim(key, grp.host_id, grp.cve, complete=whole and grp.host_id not in hosts_unsure))
+        sure = whole and grp.host_id not in hosts_unsure
+        result.authority.append(neutral.authority_claim(key, grp.host_id, grp.cve, complete=sure))
+        # Where it was found, claimed like its carrier: a host that changed leaves no stale edge behind (PR #139).
+        result.authority.append(neutral.found_on_claim(key, grp.host_id, grp.cve, complete=sure))
+        found = (host_ends or {}).get(grp.host_id)
+        if found is None:
+            result.count("findings_found_on_unkeyed")
+        else:
+            # One plain reference per finding and host. The claim above retires the edge to a host it no longer names.
+            end = found[1]
+            target = {"to_ref": end["ref"]} if "ref" in end else {"to_key": end["key"]}
+            result.edges.append({"entity": {"ref": f"e-found-{ref}", "entity_type": "edge", "name": neutral.FOUND_ON, "dimensions": {}},
+                                 "edge": {"from_ref": ref, **target, "edge_type": neutral.FOUND_ON, "properties": {}}})
+            result.count("findings_found_on")
         result.count("neutral_findings")
         result.count("neutral_findings_open" if grp.open else "neutral_findings_resolved")
 def _want_ec2(host_ref: str, host: dict[str, Any], wanted: dict[str, str], result: Result) -> None:
@@ -544,6 +564,37 @@ def _want_ec2(host_ref: str, host: dict[str, Any], wanted: dict[str, str], resul
         # whose cloud fields name another provider or service is not an EC2 host and is not counted at all.
         result.count("ec2_unresolved")
         result.count("ec2_unresolved_deprecated_field")
+
+
+def _represents(host_ends: dict[str, tuple[tuple[str, str], dict[str, Any]]], grid: GridView, result: Result, minted: set[str] | None) -> None:
+    """``REPRESENTS_HOST__aws_core`` from each EC2 instance to its ``aws-ec2`` computing_core host (owner ruling Q9b).
+
+    Written only with the AWS integration on, and only to an instance aws_core holds or this run mints, the same test
+    the EC2 link uses. A plain reference with no claim: aws_core's own EC2 collection writes the same relationship and
+    retires it through its edge authority, so this write is one relationship whoever makes it (req-qualys-aws-6).
+    """
+    wanted = {key[1]: end for key, end in host_ends.values() if key[0] == shared_host.EC2_HOST_TYPE}
+    if not wanted:
+        return
+    held = grid.ec2_instances(set(wanted))
+    if held is None:
+        result.count("represents_host_aws_core_absent", len(wanted))
+        return
+    if not grid.has_edge_type(REPRESENTS_HOST):
+        # aws_core is optional, so no floor holds it to v0.10.6, the release that declares the edge; an older one
+        # would refuse the whole batch over it. Written exactly when the installed aws_core declares it.
+        result.count("represents_host_undeclared", len(wanted))
+        return
+    held = held | (minted or set())
+    for instance_id, end in sorted(wanted.items()):
+        if instance_id not in held:
+            result.count("represents_host_unresolved")
+            continue
+        target = {"to_ref": end["ref"]} if "ref" in end else {"to_key": end["key"]}
+        result.edges.append({"entity": {"ref": f"e-represents-{instance_id}", "entity_type": "edge", "name": REPRESENTS_HOST, "dimensions": {}},
+                             "edge": {"from_key": {"entity_type": EC2_INSTANCE_TYPE, "key": {"instance_id": instance_id}}, **target,
+                                      "edge_type": REPRESENTS_HOST, "properties": {}}})
+        result.count("represents_host")
 
 
 def _link_ec2(wanted: dict[str, str], grid: GridView, result: Result, minted: set[str] | None = None) -> list[dict[str, str]]:
@@ -691,17 +742,20 @@ def decompose(run: Run, pages: list[DetectionPage], kb_pages: list[KnowledgeBase
     result.count("hosts", len(seen_hosts))
     result.count("detections", len(seen_detections))
     _inventory(key, run, grid, result, seen_hosts)
-    if run.host_assets:
-        run_hosts = [h for page in pages for h in page.hosts]
-        host_nodes, host_edges, host_claims, host_counts = shared_host.build(run_hosts, run.host_assets, grid, key, run.networks)
-        result.retirements = shared_host.retirements(run_hosts, run.host_assets, grid, key)
-        if result.retirements:
-            result.count("shared_hosts_retired", sum(t["entity_type"] == shared_host.HOST_TYPE for t in result.retirements))
-        result.nodes.extend(host_nodes)
-        result.edges.extend(host_edges)
-        result.authority.extend(host_claims)
-        for name, n in host_counts.items():
-            result.count(name, n)
+    # Every keyed host the run read is written as the shared computing_core host, whether or not host assets were
+    # read: it is where each finding is found (atc2 under George Q7a/Q8a, 2026-12-10; req-qualys-found-on). Host
+    # assets add only its inventory.
+    run_hosts = [h for page in pages for h in page.hosts]
+    host_ends: dict[str, tuple[tuple[str, str], dict[str, Any]]] = {}
+    host_nodes, host_edges, host_claims, host_counts = shared_host.build(run_hosts, run.host_assets or {}, grid, key, run.networks, ends=host_ends)
+    result.retirements = shared_host.retirements(run_hosts, run.host_assets or {}, grid, key)
+    if result.retirements:
+        result.count("shared_hosts_retired", sum(t["entity_type"] == shared_host.HOST_TYPE for t in result.retirements))
+    result.nodes.extend(host_nodes)
+    result.edges.extend(host_edges)
+    result.authority.extend(host_claims)
+    for name, n in host_counts.items():
+        result.count(name, n)
     minted: set[str] | None = None
     if run.aws:
         aws = aws_mint.mint((h for page in pages for h in page.hosts), grid, run.host_assets or {}, network_owner=run.aws_network_owner)
@@ -713,6 +767,8 @@ def decompose(run: Run, pages: list[DetectionPage], kb_pages: list[KnowledgeBase
                 result.count(name, n)
             minted = aws.instances
     warnings.extend(_link_ec2(ec2_wanted, grid, result, minted))
+    if run.aws:
+        _represents(host_ends, grid, result, minted)
 
     # Knowledge-base records. A QID not returned is written as a stub only where the grid holds none, so a
     # record an earlier read filled is never wiped by a read that did not return it.
@@ -735,7 +791,7 @@ def decompose(run: Run, pages: list[DetectionPage], kb_pages: list[KnowledgeBase
     result.count("qids", len(returned))
     result.count("qids_not_returned", len(missing))
 
-    _neutral(key, grid, result, run_detections, host_names, {v["qid"]: v for page in kb_pages for v in page.vulns if v.get("qid") in returned})
+    _neutral(key, grid, result, run_detections, host_names, {v["qid"]: v for page in kb_pages for v in page.vulns if v.get("qid") in returned}, host_ends)
 
     if run.tags is not None:
         _tags(key, run, grid, result)

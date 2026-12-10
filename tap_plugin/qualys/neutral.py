@@ -28,6 +28,8 @@ PACKAGE_TYPE = "computing_core__package"
 CARRIES = "CARRIES_COMPLIANCE_FINDING__compliance_core"
 CONCERNS = "CONCERNS_COMPLIANCE_VULNERABILITY__compliance_core"
 DETAILS = "DETAILS_COMPLIANCE_FINDING__qualys"
+#: Where the finding was found: its host (compliance_core, owner ruling Q7a; req-qualys-found-on). A plain reference.
+FOUND_ON = "FOUND_ON_COMPLIANCE_TARGET__compliance_core"
 ABOUT_VULNERABILITY = "ABOUT_VULNERABILITY__qualys"
 FOUND_IN_PACKAGE = "FOUND_IN_PACKAGE__qualys"
 # LOAD-BEARING (req-qualys-neutral-7): other plugins key on this exact string. From 2026-11-29 vuln_mosaic
@@ -228,6 +230,21 @@ def package_node(ref: str, key: tuple[str, str, str], dimensions: dict[str, str]
         # The envelope name is the package's own name field: the importer refuses one that differs from the payload.
         "entity": {"ref": ref, "entity_type": PACKAGE_TYPE, "name": key[1], "dimensions": dict(dimensions)},
         "node": {"ecosystem": key[0], "name": key[1], "version": key[2]},
+    }
+
+
+def found_on_claim(subscription_key: str, host_id: str, cve_id: str, *, complete: bool = True) -> dict[str, Any]:
+    """This run's statement that the host it sends is the whole of where the finding was found (req-qualys-found-on-4).
+
+    The anchor is the finding, which only qualys writes, so its found-on edges are qualys's alone: when the finding's
+    host changes (another instance, or no instance any more), the complete claim retires the edge to the old host,
+    which itself stays live (another writer's, or still in use). ``complete`` false proposes no removal.
+    """
+    return {
+        "edge_type": FOUND_ON,
+        "anchor": {"entity_type": FINDING_TYPE, "key": finding_key(subscription_key, host_id, cve_id)},
+        "direction": "outbound",
+        "read": "complete" if complete else "partial",
     }
 
 

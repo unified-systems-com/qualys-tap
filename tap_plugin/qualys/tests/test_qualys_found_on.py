@@ -92,6 +92,15 @@ class TestRepresentsHost:
     def test_not_written_with_the_integration_off(self) -> None:
         assert not _edges(decompose(_run(), _pages(), _kb(), _AwsGrid(ec2={INSTANCE})), REPRESENTS_HOST)
 
+    def test_not_written_by_an_aws_core_that_does_not_declare_it(self) -> None:
+        # aws_core is optional and unfloored: one older than v0.10.6 has no REPRESENTS_HOST, and GRIFT would refuse it.
+        class _Older(_AwsGrid):
+            def has_edge_type(self, slug: str) -> bool:
+                return slug != REPRESENTS_HOST
+
+        older = decompose(_run(aws=True), _pages(), _kb(), _Older(ec2={INSTANCE}))
+        assert not _edges(older, REPRESENTS_HOST) and older.counters["represents_host_undeclared"] == 1
+
     def test_not_written_without_aws_core(self) -> None:
         absent = decompose(_run(aws=True), _pages(), _kb(), _AwsGrid(ec2=None))
         assert not _edges(absent, REPRESENTS_HOST) and absent.counters["represents_host_aws_core_absent"] == 1

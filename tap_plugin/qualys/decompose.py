@@ -578,6 +578,11 @@ def _represents(host_ends: dict[str, tuple[tuple[str, str], dict[str, Any]]], gr
     if held is None:
         result.count("represents_host_aws_core_absent", len(wanted))
         return
+    if not grid.has_edge_type(REPRESENTS_HOST):
+        # aws_core is optional, so no floor holds it to v0.10.6, the release that declares the edge; an older one
+        # would refuse the whole batch over it. Written exactly when the installed aws_core declares it.
+        result.count("represents_host_undeclared", len(wanted))
+        return
     held = held | (minted or set())
     for instance_id, end in sorted(wanted.items()):
         if instance_id not in held:

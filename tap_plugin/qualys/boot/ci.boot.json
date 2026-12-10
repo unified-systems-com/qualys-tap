@@ -34,8 +34,8 @@
         "source": {
           "type": "git",
           "url": "https://github.com/unified-systems-com/aws-core-tap",
-          "rev": "v0.10.5",
-          "commit": "1ba8e7b69367072382827d70971465adcee4b5af"
+          "rev": "v0.10.6",
+          "commit": "efcecdd292f9bc005e4bd48258e5f2e80a13e1bb"
         }
       },
       {

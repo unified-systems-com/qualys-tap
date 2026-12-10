@@ -1114,6 +1114,7 @@ Where a finding was found, so VDR scores each finding on the host it is on, not 
 | --- | --- | :---: | --- | --- |
 | req-qualys-found-on-1 | Each Finding On Its Host | Proposed | Without host assets, every keyed host is written with key fields only and every finding carries one property-less found-on edge to it, by ref when created and by key when held; a host with no shared key gets none and is counted. | `test_qualys_found_on.py::TestFoundOn`. |
 | req-qualys-found-on-2 | On The Grid | Proposed | A collector run lands one found-on edge from each neutral finding to a computing_core host, and, with the AWS integration on, `REPRESENTS_HOST__aws_core` from the instance to its `aws-ec2` host. | `test_on_the_grid_each_finding_is_found_on_its_host_and_the_instance_represents_it`. |
+| req-qualys-found-on-3 | A Held Host Is Never Re-Enveloped | Proposed | A host another writer holds, with its own dimensions (such as `tap.computing.cloud`), keeps its version, dimensions and fields after a qualys run with host assets on or off: qualys names it by key only, because a GRIFT envelope for a held node replaces it, dimensions included. | `test_a_host_another_writer_holds_keeps_its_dimensions`; asked by atc2, 2026-12-10. |
 
 ### Identity Drift
 

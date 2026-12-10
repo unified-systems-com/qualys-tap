@@ -121,3 +121,34 @@ def test_on_the_grid_each_finding_is_found_on_its_host_and_the_instance_represen
     (represents,) = Edge.objects.filter(edge_type=REPRESENTS_HOST)
     assert entities[represents.from_entity_id].entity_type == "aws_core__aws_ec2_instance"
     assert entities[represents.to_entity_id].natural_key == f"aws-ec2|{INSTANCE}"
+
+
+@pytest.mark.django_db
+@pytest.mark.spec("req-qualys-found-on-3")
+@pytest.mark.parametrize("host_assets", [False, True], ids=["host-assets-off", "host-assets-on"])
+def test_a_host_another_writer_holds_keeps_its_dimensions(monkeypatch: pytest.MonkeyPatch, host_assets: bool) -> None:
+    # A GRIFT envelope for a held node replaces it, dimensions included (tap v0.7.1 importer), so qualys must never
+    # send one for a host it did not create: it names a held host by key only, with assets read or not (atc2, 2026-12-10).
+    from tap_plugin.computing_core import key_dimensions
+    from tap_plugin.qualys.tests import runconfig
+    from tap_plugin.qualys.tests.test_qualys_collector import HOST, PASSWORD, _collector
+    from tap_plugin.qualys.tests.test_qualys_installed_software import _router
+
+    from tap_grid.dimension_names import view
+    from tap_grid.registry import get_model_class
+    from tap_grid.services import create_node
+
+    held = {key_dimensions.HOST_TYPE: key_dimensions.AWS_EC2, "tap.computing.cloud": "aws"}
+    assert create_node(shared_host.HOST_TYPE, {"stable_id": INSTANCE, "name": "web-1", "kind": "virtual_machine"}, dimensions=held).success
+    model = get_model_class(shared_host.HOST_TYPE)
+    host = model.find_existing(**{key_dimensions.HOST_TYPE_ENTRY: key_dimensions.AWS_EC2, "stable_id": INSTANCE})
+    before = (host.entity.version, dict(view(host.entity.dimensions)))
+    runconfig.install(monkeypatch, {"api_host": HOST, "username": "acme_ro", "password": PASSWORD, "account_source": "none",
+                                    "sources": {"tags": False, "host_assets": host_assets}})
+    _collector(monkeypatch, _router()).run()
+    host = model.find_existing(**{key_dimensions.HOST_TYPE_ENTRY: key_dimensions.AWS_EC2, "stable_id": INSTANCE})
+    host.entity.refresh_from_db()
+    assert (host.entity.version, dict(view(host.entity.dimensions))) == before  # never re-enveloped
+    assert view(host.entity.dimensions)["tap.computing.cloud"] == "aws" and (host.name, host.kind) == ("web-1", "virtual_machine")
+    assert Edge.objects.filter(edge_type=neutral.FOUND_ON, to_entity_id=host.entity_id).exists()
+    assert Edge.objects.filter(edge_type=shared_host.INSTALLS_PACKAGE, from_entity_id=host.entity_id).exists() == host_assets

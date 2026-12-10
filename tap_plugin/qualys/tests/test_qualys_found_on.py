@@ -277,14 +277,43 @@ class TestRetirementWaitsForTheRebuild:
         def contained_interfaces(self, keys: Any) -> dict:
             return {k: ("old-host", ["old-interface"]) for k in keys}
 
-    def test_a_host_assets_run_without_this_hosts_inventory_retires_nothing(self) -> None:
-        assert shared_host.retirements(self.HOSTS, {}, self._Grid(), '["acme"]', assets_read=True) == []
+    def test_a_run_without_this_hosts_inventory_retires_nothing(self) -> None:
+        assert shared_host.retirements(self.HOSTS, {}, self._Grid(), '["acme"]') == []
 
-    def test_a_host_assets_run_that_carries_it_retires_the_old_host(self) -> None:
+    def test_a_run_that_carries_it_retires_the_old_host(self) -> None:
         assets = {"1001": {"software": [{"name": "bash", "version": "5.1-6ubuntu1"}]}}
-        retired = shared_host.retirements(self.HOSTS, assets, self._Grid(), '["acme"]', assets_read=True)
+        retired = shared_host.retirements(self.HOSTS, assets, self._Grid(), '["acme"]')
         assert [t["entity_id"] for t in retired] == ["old-interface", "old-host"]
 
-    def test_a_run_reading_no_host_assets_has_nothing_to_rebuild_and_retires_it(self) -> None:
-        retired = shared_host.retirements(self.HOSTS, {}, self._Grid(), '["acme"]', assets_read=False)
-        assert [t["entity_id"] for t in retired] == ["old-interface", "old-host"]
+
+@pytest.mark.django_db
+@pytest.mark.spec("req-qualys-found-on-5")
+def test_an_inventoried_qualys_host_survives_a_detections_only_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Run one (host assets on) keys host 1001 as a qualys-host with its installs; run two (another configuration of the
+    # instance, detections only) sees its instance id. The qualys-host keeps its installs; the new aws-ec2 host is
+    # written key-only, and the findings are found on it (PR #139 review, atc2).
+    from tap_plugin.computing_core import key_dimensions
+    from tap_plugin.qualys.tests import runconfig
+    from tap_plugin.qualys.tests.test_qualys_collector import HOST, PASSWORD, _collector
+    from tap_plugin.qualys.tests.test_qualys_installed_software import _router
+    from tap_plugin.qualys.tests.test_qualys_qualys_host import STABLE_ID, _page_without_ec2
+
+    from tap_grid.registry import get_model_class
+
+    def run(host_assets: bool, router: Any) -> None:
+        runconfig.install(monkeypatch, {"api_host": HOST, "username": "acme_ro", "password": PASSWORD, "account_source": "none",
+                                        "sources": {"tags": False, "host_assets": host_assets}})
+        _collector(monkeypatch, router).run()
+
+    without_ec2 = _router()
+    without_ec2.overrides["page1"] = (200, _page_without_ec2(), {})
+    run(True, without_ec2)
+    model = get_model_class(shared_host.HOST_TYPE)
+    old = model.find_existing(**{key_dimensions.HOST_TYPE_ENTRY: shared_host.QUALYS_HOST_TYPE, "stable_id": STABLE_ID})
+    assert old is not None and Edge.objects.filter(edge_type=shared_host.INSTALLS_PACKAGE, from_entity_id=old.entity_id).exists()
+    run(False, _router())
+    old.entity.refresh_from_db()
+    assert old.entity.deleted_at is None
+    assert Edge.objects.filter(edge_type=shared_host.INSTALLS_PACKAGE, from_entity_id=old.entity_id).exists()
+    new = model.find_existing(**{key_dimensions.HOST_TYPE_ENTRY: key_dimensions.AWS_EC2, "stable_id": INSTANCE})
+    assert new is not None and Edge.objects.filter(edge_type=neutral.FOUND_ON, to_entity_id=new.entity_id).exists()

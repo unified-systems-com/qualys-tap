@@ -130,22 +130,22 @@ def _carries(asset: dict[str, Any] | None) -> bool:
     return asset is not None and (asset.get("software") is not None or asset.get("interfaces") is not None)
 
 
-def retirements(hosts: Iterable[dict[str, Any]], assets: dict[str, dict[str, Any]], grid: HostView, subscription: str,
-                *, assets_read: bool) -> list[dict[str, Any]]:
+def retirements(hosts: Iterable[dict[str, Any]], assets: dict[str, dict[str, Any]], grid: HostView, subscription: str) -> list[dict[str, Any]]:
     """The ``deletes`` targets for the ``qualys-host`` hosts this run replaces (George, 2026-11-29, Q53c).
 
     A Qualys host that now reports its EC2 instance, and whose ``aws-ec2`` host this run writes, had its
     ``qualys-host`` host written by an earlier run. Qualys is the only writer of that host type, so it retires it,
     and the interfaces it contains, which are keyed to it and would otherwise outlive it. Its edges end with it.
 
-    Only a run that rebuilds what the old host carried retires it: one that read host assets and carries this host's
-    software or interfaces, or one that reads no host assets at all, which has nothing to rebuild. A host-assets run
-    that did not get this host's inventory leaves the old host as it is, so nothing is deleted before it is rewritten
-    on the new one (PR #139 review); the next run that carries it retires it.
+    Only a run that rebuilds what the old host carried retires it: one that read this host's software or interfaces,
+    which it writes onto the new host. Any other run leaves the old host as it is, whatever its configuration: the old
+    host may hold inventory from an earlier host-assets run, or from another configuration of the same instance, and
+    nothing would rewrite it (PR #139 review, Grok and atc2). A configuration that never reads host assets therefore
+    keeps the old host beside the new one until a run that does moves it; its findings are found on the new host.
     """
     replaced = set()
     for host_id, (key, _) in run_records(hosts, subscription).items():
-        if key is not None and key[0] == EC2_HOST_TYPE and (not assets_read or _carries(assets.get(host_id))):
+        if key is not None and key[0] == EC2_HOST_TYPE and _carries(assets.get(host_id)):
             old = qualys_host_key(subscription, host_id)
             if old is not None:
                 replaced.add(old)

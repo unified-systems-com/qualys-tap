@@ -748,7 +748,7 @@ def decompose(run: Run, pages: list[DetectionPage], kb_pages: list[KnowledgeBase
     run_hosts = [h for page in pages for h in page.hosts]
     host_ends: dict[str, tuple[tuple[str, str], dict[str, Any]]] = {}
     host_nodes, host_edges, host_claims, host_counts = shared_host.build(run_hosts, run.host_assets or {}, grid, key, run.networks, ends=host_ends)
-    result.retirements = shared_host.retirements(run_hosts, run.host_assets or {}, grid, key, assets_read=run.host_assets is not None)
+    result.retirements = shared_host.retirements(run_hosts, run.host_assets or {}, grid, key)
     if result.retirements:
         result.count("shared_hosts_retired", sum(t["entity_type"] == shared_host.HOST_TYPE for t in result.retirements))
     result.nodes.extend(host_nodes)

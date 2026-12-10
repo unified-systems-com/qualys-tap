@@ -85,7 +85,7 @@ class TestTheKey:
             assert [n["node"]["stable_id"] for n in nodes if n["entity"]["entity_type"] == shared_host.HOST_TYPE] == [INSTANCE]
             assert len([e for e in edges if e["edge"]["edge_type"] == shared_host.TRACKS_HOST]) == 1
             assert [e["edge"]["to_key"]["key"]["name"] for e in edges if e["edge"]["edge_type"] == shared_host.INSTALLS_PACKAGE] == ["bash"]
-            retired = shared_host.retirements(hosts, assets, _Grid(held=True), KEY)
+            retired = shared_host.retirements(hosts, _Grid(held=True), KEY)
             assert [(t["entity_id"], t["entity_type"]) for t in retired] == [("old", shared_host.HOST_TYPE)]
 
     def test_two_subscriptions_are_two_hosts(self) -> None:
@@ -136,8 +136,10 @@ class TestOnTheGrid:
         assert _interfaces(old) == {("ens5", False), ("docker0", False)}  # retired with their host
         new = _host("aws-ec2", INSTANCE)
         assert new is not None and _interfaces(new) == {("ens5", True), ("docker0", True)}
-        live_tracks = Edge.objects.filter(edge_type=shared_host.TRACKS_HOST)
-        assert [e.to_entity_id for e in live_tracks] == [new.entity_id]  # one machine, one live host
+        # One machine, one live host. The page's other hosts are written too, so look at host 1001's edges only.
+        qualys = QualysHost.objects.get(subscription_key=KEY, host_id="1001")
+        live_tracks = Edge.objects.filter(edge_type=shared_host.TRACKS_HOST, from_entity_id=qualys.entity_id)
+        assert [e.to_entity_id for e in live_tracks] == [new.entity_id]
         runs = QualysScanRun.objects.filter(subscription_key=KEY).order_by("started_at")
         assert runs.last().counters["shared_hosts_retired"] == 1
 

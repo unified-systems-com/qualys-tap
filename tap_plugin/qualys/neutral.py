@@ -28,6 +28,8 @@ PACKAGE_TYPE = "computing_core__package"
 CARRIES = "CARRIES_COMPLIANCE_FINDING__compliance_core"
 CONCERNS = "CONCERNS_COMPLIANCE_VULNERABILITY__compliance_core"
 DETAILS = "DETAILS_COMPLIANCE_FINDING__qualys"
+#: Where the finding was found: its host (compliance_core, owner ruling Q7a; req-qualys-found-on). A plain reference.
+FOUND_ON = "FOUND_ON_COMPLIANCE_TARGET__compliance_core"
 ABOUT_VULNERABILITY = "ABOUT_VULNERABILITY__qualys"
 FOUND_IN_PACKAGE = "FOUND_IN_PACKAGE__qualys"
 # LOAD-BEARING (req-qualys-neutral-7): other plugins key on this exact string. From 2026-11-29 vuln_mosaic

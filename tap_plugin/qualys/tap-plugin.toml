@@ -12,8 +12,8 @@ description = "Qualys VMDR host detections, from Cloud Agents and scanner applia
 # package dependency, floored at the release that declares it.
 depends_on = [
   { slug = "computing_core", note = "FOUND_IN_PACKAGE__qualys targets computing_core__package; the collector creates an absent package a parser is sure of, with its key fields only (req-qualys-package-link)" },
-  { slug = "compliance_core", note = "ABOUT_VULNERABILITY__qualys targets compliance_core__compliance_vulnerability and DETAILS_COMPLIANCE_FINDING__qualys targets compliance_core__compliance_finding; the collector writes the neutral finding per Qualys host and CVE and creates an absent vulnerability record (req-qualys-neutral)" },
-  { slug = "aws_core", optional = true, note = "TRACKS_EC2_INSTANCE__qualys targets aws_core__aws_ec2_instance, looked up by exact instance_id; with integrations.aws on, absent aws_core records the metadata names are minted, never rewriting one aws_core holds (req-qualys-aws); without aws_core no lookup is made and the run records AWS_CORE_ABSENT (req-qualys-ec2-link)" },
+  { slug = "compliance_core", note = "ABOUT_VULNERABILITY__qualys targets compliance_core__compliance_vulnerability and DETAILS_COMPLIANCE_FINDING__qualys targets compliance_core__compliance_finding; the collector writes the neutral finding per Qualys host and CVE and creates an absent vulnerability record (req-qualys-neutral), and FOUND_ON_COMPLIANCE_TARGET__compliance_core from each finding to its computing_core host (req-qualys-found-on)" },
+  { slug = "aws_core", optional = true, note = "TRACKS_EC2_INSTANCE__qualys targets aws_core__aws_ec2_instance, looked up by exact instance_id; with integrations.aws on, absent aws_core records the metadata names are minted, never rewriting one aws_core holds (req-qualys-aws); without aws_core no lookup is made and the run records AWS_CORE_ABSENT (req-qualys-ec2-link); with integrations.aws on, REPRESENTS_HOST__aws_core from each instance to its aws-ec2 computing_core host (req-qualys-aws-6)" },
 ]
 
 # The author's DECLARED crypto posture (req-tap-plugin-manifest-v0-fips; spec-fips.md declare-vs-decide).

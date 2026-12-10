@@ -40,6 +40,16 @@ scripts/spawn-session.sh <label> --from 'git+https://github.com/unified-systems-
 
 The in-package `ci` record (`tap_plugin/qualys/boot/ci.boot.json`) installs exactly the plugins this one depends on: `computing_core`, `compliance_core` and `aws_core`. Run the tests in that stack with `pytest --pyargs tap_plugin.qualys`.
 
+## Upgrading to v0.20.0
+
+v0.20.0 records where each finding was found, for VDR's per-host scoring (the stackarmor_vdr path).
+
+- **What it needs.** compliance_core and aws_core releases that define `FOUND_ON_COMPLIANCE_TARGET__compliance_core` and `REPRESENTS_HOST__aws_core`. See `pyproject.toml` and the `ci` record for the exact floors.
+- **Every keyed host becomes a computing_core host.** It no longer depends on the host assets source. Hosts are written with their key fields only, and only where the grid holds none. Host assets still add the software, interfaces and ports.
+- **Each finding is found on its host**, through `FOUND_ON_COMPLIANCE_TARGET__compliance_core`. A host Qualys gives no usable key gets no edge, and its findings reach every host that installs the package, as before.
+- **With `integrations.aws` on**, each EC2 instance gets `REPRESENTS_HOST__aws_core` to its host. aws_core writes the same edge and retires it.
+- No configuration, secret or migration change.
+
 ## Upgrading to v0.19.0
 
 v0.19.0 names each subscription by its envelope's `instance_name`, following TAP's instance-identity rules (IR1–IR7, 2026-12-07). Reload; don't rekey.

@@ -534,13 +534,15 @@ def _neutral(key: str, grid: GridView, result: Result, run_detections: dict[str,
         if required:
             concerns["edge"]["properties"] = {"fixed_versions": [required]}
         result.edges.append(concerns)
-        result.authority.append(neutral.authority_claim(key, grp.host_id, grp.cve, complete=whole and grp.host_id not in hosts_unsure))
+        sure = whole and grp.host_id not in hosts_unsure
+        result.authority.append(neutral.authority_claim(key, grp.host_id, grp.cve, complete=sure))
+        # Where it was found, claimed like its carrier: a host that changed leaves no stale edge behind (PR #139).
+        result.authority.append(neutral.found_on_claim(key, grp.host_id, grp.cve, complete=sure))
         found = (host_ends or {}).get(grp.host_id)
         if found is None:
             result.count("findings_found_on_unkeyed")
         else:
-            # One plain reference per finding and host; no claim: a finding is only ever found on its one host, and
-            # when that host is replaced (a qualys-host by its aws-ec2 host) the old edge ends with it.
+            # One plain reference per finding and host. The claim above retires the edge to a host it no longer names.
             end = found[1]
             target = {"to_ref": end["ref"]} if "ref" in end else {"to_key": end["key"]}
             result.edges.append({"entity": {"ref": f"e-found-{ref}", "entity_type": "edge", "name": neutral.FOUND_ON, "dimensions": {}},
@@ -746,7 +748,7 @@ def decompose(run: Run, pages: list[DetectionPage], kb_pages: list[KnowledgeBase
     run_hosts = [h for page in pages for h in page.hosts]
     host_ends: dict[str, tuple[tuple[str, str], dict[str, Any]]] = {}
     host_nodes, host_edges, host_claims, host_counts = shared_host.build(run_hosts, run.host_assets or {}, grid, key, run.networks, ends=host_ends)
-    result.retirements = shared_host.retirements(run_hosts, grid, key)
+    result.retirements = shared_host.retirements(run_hosts, run.host_assets or {}, grid, key, assets_read=run.host_assets is not None)
     if result.retirements:
         result.count("shared_hosts_retired", sum(t["entity_type"] == shared_host.HOST_TYPE for t in result.retirements))
     result.nodes.extend(host_nodes)

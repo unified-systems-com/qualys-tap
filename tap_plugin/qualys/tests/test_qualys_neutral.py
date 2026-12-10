@@ -175,9 +175,11 @@ class TestCarrier:
     def test_one_authority_claim_per_finding(self) -> None:
         kb = _kb(_vuln("6666666", "CVE-1", "CVE-2"), _vuln("38170"), _vuln("11827"), _vuln("45038"))
         result = decompose(_run(), _pages(), kb, FakeGrid())
-        assert len(result.authority) == 2
-        assert {c["anchor"]["key"]["source_key"] for c in result.authority} == {neutral.source_key(KEY, "1001", c) for c in ("CVE-1", "CVE-2")}
-        assert all((c["edge_type"], c["direction"], c["read"]) == (neutral.CARRIES, "inbound", "complete") for c in result.authority)
+        # One carrier claim and one found-on claim per finding (req-qualys-found-on-4).
+        carriers = [c for c in result.authority if c["edge_type"] == neutral.CARRIES]
+        assert len(carriers) == 2 and len(result.authority) == 4
+        assert {c["anchor"]["key"]["source_key"] for c in carriers} == {neutral.source_key(KEY, "1001", c) for c in ("CVE-1", "CVE-2")}
+        assert all((c["direction"], c["read"]) == ("inbound", "complete") for c in carriers)
         assert document(result, _run())["batches"][0]["edge_cases"] == {"authority": result.authority}
 
 

@@ -85,7 +85,7 @@ class TestTheKey:
             assert [n["node"]["stable_id"] for n in nodes if n["entity"]["entity_type"] == shared_host.HOST_TYPE] == [INSTANCE]
             assert len([e for e in edges if e["edge"]["edge_type"] == shared_host.TRACKS_HOST]) == 1
             assert [e["edge"]["to_key"]["key"]["name"] for e in edges if e["edge"]["edge_type"] == shared_host.INSTALLS_PACKAGE] == ["bash"]
-            retired = shared_host.retirements(hosts, _Grid(held=True), KEY)
+            retired = shared_host.retirements(hosts, assets, _Grid(held=True), KEY, assets_read=True)
             assert [(t["entity_id"], t["entity_type"]) for t in retired] == [("old", shared_host.HOST_TYPE)]
 
     def test_two_subscriptions_are_two_hosts(self) -> None:

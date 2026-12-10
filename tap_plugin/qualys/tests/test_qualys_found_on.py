@@ -161,3 +161,130 @@ def test_a_host_another_writer_holds_keeps_its_dimensions(monkeypatch: pytest.Mo
     assert view(host.entity.dimensions)["tap.computing.cloud"] == "aws" and (host.name, host.kind) == ("web-1", "virtual_machine")
     assert Edge.objects.filter(edge_type=neutral.FOUND_ON, to_entity_id=host.entity_id).exists()
     assert Edge.objects.filter(edge_type=shared_host.INSTALLS_PACKAGE, from_entity_id=host.entity_id).exists() == host_assets
+
+
+@pytest.mark.spec("req-qualys-found-on-4")
+class TestTheClaim:
+    """Each finding claims where it was found, so a host that changed leaves no stale edge (PR #139 review, Codex)."""
+
+    @staticmethod
+    def _whole_kb() -> list:
+        # Every QID the page names is read, so the host is whole and its claims complete (as test_qualys_neutral does).
+        from tap_plugin.qualys.tests.test_qualys_neutral import _kb as kb
+        from tap_plugin.qualys.tests.test_qualys_neutral import _vuln
+
+        return kb(_vuln("6666666", "CVE-1"), _vuln("38170"), _vuln("11827"), _vuln("45038"))
+
+    def test_every_finding_claims_its_found_on_whole(self) -> None:
+        from tap_plugin.qualys.tests.test_qualys_neutral import _pages as whole_pages
+
+        result = decompose(_run(), whole_pages(), self._whole_kb(), FakeGrid())
+        claims = [c for c in result.authority if c["edge_type"] == neutral.FOUND_ON]
+        assert claims and len(claims) == result.counters["neutral_findings"]
+        assert all((c["direction"], c["read"], c["anchor"]["entity_type"]) == ("outbound", "complete", neutral.FINDING_TYPE) for c in claims)
+
+    def test_a_drifted_run_claims_nothing_complete(self) -> None:
+        # Identity drift resolves nothing by absence (owner ruling ID3), the found-on claim included.
+        held = {"instance_name": "acme", "last_reached_api_host": "https://elsewhere.example", "subscription_key": '["acme"]'}
+        result = decompose(_run(), _pages(), _kb(), FakeGrid(sub=held))
+        assert result.identity_drift
+        assert {c["read"] for c in result.authority if c["edge_type"] == neutral.FOUND_ON} == {"partial"}
+
+    @pytest.mark.django_db
+    def test_after_reconcile_exactly_one_found_on_lives_on_the_new_host(self) -> None:
+        # Two runs, the same Qualys host and CVE, keyed on instance A and then instance B, each imported under a stamped
+        # run batch, and run two's claims applied the way core's reconcile applies them with authority on
+        # (tap_grid/reconcile.py:_apply_edge_authority, as tap_grid/tests/test_reconcile_edge_authority.py calls it).
+        from datetime import UTC, datetime
+
+        from tap_plugin.qualys.decompose import COMPLETE, Run, documents
+        from tap_plugin.qualys.parse import parse_detection_page
+        from tap_plugin.qualys.store import GridStore
+        from tap_plugin.qualys.tests.test_qualys_neutral import _body
+
+        from tap_grid.batch import create_batch
+        from tap_grid.caller_context import CallerContext, get_caller_context, set_caller_context
+        from tap_grid.grift.importer import grift_import
+        from tap_grid.reconcile import RUN_CONFIG_KEY, _apply_edge_authority, run_config
+
+        other = "i-0fedcba9876543210"
+        for hour, instance in ((18, INSTANCE), (19, other)):
+            at = datetime(2026, 12, 10, hour, tzinfo=UTC)
+            run = Run(api_host="https://qualysapi.qg2.apps.qualys.com", instance_name="acme", source="file", read_kind=COMPLETE,
+                      started_at=at, read_at=at, applied_filter={})
+            pages = [parse_detection_page(_body().replace(INSTANCE.encode(), instance.encode()))]
+            lifecycle = create_batch(source="t:run", name="run", description="a qualys run",
+                                     metadata={RUN_CONFIG_KEY: run_config(authority=False, budget=None, collector="qualys")})
+            prior = get_caller_context()
+            set_caller_context(CallerContext(user=prior.user if prior else None, batch_id=str(lifecycle.entity_id)))
+            try:
+                produced = {str(lifecycle.entity_id)}
+                for doc in documents(decompose(run, pages, self._whole_kb(), GridStore()), run):
+                    imported = grift_import(doc)
+                    assert not imported.errors, imported.errors
+                    produced |= {str(b.batch_entity_id) for b in imported.imported_batches}
+                if instance == other:
+                    _apply_edge_authority(lifecycle, produced_batches=produced)
+            finally:
+                set_caller_context(prior)
+        live_targets = {Entity.objects.get(id=e.to_entity_id).natural_key for e in Edge.objects.filter(edge_type=neutral.FOUND_ON)
+                        if Entity.objects.filter(id=e.entity_id, deleted_at__isnull=True).exists()}
+        findings = Entity.objects.filter(entity_type=neutral.FINDING_TYPE, deleted_at__isnull=True).count()
+        assert live_targets == {f"aws-ec2|{other}"}
+        assert sum(Entity.objects.filter(id=e.entity_id, deleted_at__isnull=True).exists()
+                   for e in Edge.objects.filter(edge_type=neutral.FOUND_ON)) == findings
+
+    @pytest.mark.django_db
+    def test_a_host_that_changed_instance_is_claimed_on_the_new_one_only(self) -> None:
+        # Run one finds the CVEs on instance A; run two, the same Qualys host now on instance B. Run two's complete
+        # claim asserts exactly the edges to B's host, so core's reconcile retires the edges to A's. A bare import, as
+        # here, applies no claim (req-grid-reconcile-edge-authority), so A's edges are still live beside B's.
+        from datetime import UTC, datetime
+
+        from tap_plugin.qualys.decompose import COMPLETE, Run, document
+        from tap_plugin.qualys.parse import parse_detection_page
+        from tap_plugin.qualys.store import GridStore
+        from tap_plugin.qualys.tests.test_qualys_neutral import _body
+
+        from tap_grid.grift.importer import grift_import
+
+        other = "i-0fedcba9876543210"
+        doc: dict[str, Any] = {}
+        for hour, instance in ((18, INSTANCE), (19, other)):
+            at = datetime(2026, 12, 10, hour, tzinfo=UTC)
+            run = Run(api_host="https://qualysapi.qg2.apps.qualys.com", instance_name="acme", source="file", read_kind=COMPLETE,
+                      started_at=at, read_at=at, applied_filter={})
+            pages = [parse_detection_page(_body().replace(INSTANCE.encode(), instance.encode()))]
+            doc = document(decompose(run, pages, self._whole_kb(), GridStore()), run)
+            imported = grift_import(doc)
+            assert not imported.errors, imported.errors
+        (batch,) = doc["batches"]
+        claims = [c for c in batch["edge_cases"]["authority"] if c["edge_type"] == neutral.FOUND_ON]
+        assert claims and {c["read"] for c in claims} == {"complete"}
+        asserted = [e["edge"] for e in batch["edges"] if e["edge"]["edge_type"] == neutral.FOUND_ON]
+        assert {e["to_ref"] for e in asserted} == {f"ch:aws-ec2:{other}"} and len(asserted) == len(claims)
+        targets = {Entity.objects.get(id=e.to_entity_id).natural_key for e in Edge.objects.filter(edge_type=neutral.FOUND_ON)}
+        assert targets == {f"aws-ec2|{INSTANCE}", f"aws-ec2|{other}"}
+
+
+@pytest.mark.spec("req-qualys-found-on-5")
+class TestRetirementWaitsForTheRebuild:
+    """A qualys-host is retired only by a run that rewrites what it carried (PR #139 review, Grok)."""
+
+    HOSTS = [{"host_id": "1001", "cloud_provider": "AWS", "cloud_service": "EC2", "cloud_resource_id": INSTANCE, "os": "Ubuntu 22.04"}]
+
+    class _Grid(FakeGrid):
+        def contained_interfaces(self, keys: Any) -> dict:
+            return {k: ("old-host", ["old-interface"]) for k in keys}
+
+    def test_a_host_assets_run_without_this_hosts_inventory_retires_nothing(self) -> None:
+        assert shared_host.retirements(self.HOSTS, {}, self._Grid(), '["acme"]', assets_read=True) == []
+
+    def test_a_host_assets_run_that_carries_it_retires_the_old_host(self) -> None:
+        assets = {"1001": {"software": [{"name": "bash", "version": "5.1-6ubuntu1"}]}}
+        retired = shared_host.retirements(self.HOSTS, assets, self._Grid(), '["acme"]', assets_read=True)
+        assert [t["entity_id"] for t in retired] == ["old-interface", "old-host"]
+
+    def test_a_run_reading_no_host_assets_has_nothing_to_rebuild_and_retires_it(self) -> None:
+        retired = shared_host.retirements(self.HOSTS, {}, self._Grid(), '["acme"]', assets_read=False)
+        assert [t["entity_id"] for t in retired] == ["old-interface", "old-host"]

@@ -233,6 +233,21 @@ def package_node(ref: str, key: tuple[str, str, str], dimensions: dict[str, str]
     }
 
 
+def found_on_claim(subscription_key: str, host_id: str, cve_id: str, *, complete: bool = True) -> dict[str, Any]:
+    """This run's statement that the host it sends is the whole of where the finding was found (req-qualys-found-on-4).
+
+    The anchor is the finding, which only qualys writes, so its found-on edges are qualys's alone: when the finding's
+    host changes (another instance, or no instance any more), the complete claim retires the edge to the old host,
+    which itself stays live (another writer's, or still in use). ``complete`` false proposes no removal.
+    """
+    return {
+        "edge_type": FOUND_ON,
+        "anchor": {"entity_type": FINDING_TYPE, "key": finding_key(subscription_key, host_id, cve_id)},
+        "direction": "outbound",
+        "read": "complete" if complete else "partial",
+    }
+
+
 def authority_claim(subscription_key: str, host_id: str, cve_id: str, *, complete: bool = True) -> dict[str, Any]:
     """This run's statement that the carrier it sends is the finding's whole set of carriers (req-qualys-neutral-3).
 

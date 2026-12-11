@@ -110,10 +110,10 @@ class TestTheParts:
         hosts_at = [i for i, d in enumerate(docs) if any(n["entity"]["entity_type"] == QualysHost.ENTITY_TYPE for n in _batch(d)["nodes"])]
         qids_at = [i for i, d in enumerate(docs) if any(n["entity"]["entity_type"] == QualysQid.ENTITY_TYPE for n in _batch(d)["nodes"])]
         assert max(qids_at) < min(hosts_at)
-        # Each finding's authority claim rides with the batch holding the finding.
+        # Each authority claim rides with the batch holding its anchor: a finding, a host or a QID.
         for batch in map(_batch, docs[1:-1]):
             for claim in batch.get("edge_cases", {}).get("authority", []):
-                assert any(n["entity"]["entity_type"] == FINDING_TYPE and all(n["node"].get(k) == v for k, v in claim["anchor"]["key"].items())
+                assert any(n["entity"]["entity_type"] == claim["anchor"]["entity_type"] and all(n["node"].get(k) == v for k, v in claim["anchor"]["key"].items())
                            for n in batch["nodes"])
 
     @pytest.mark.spec("req-qualys-chunked-write-3")

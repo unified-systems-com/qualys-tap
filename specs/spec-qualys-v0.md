@@ -460,6 +460,15 @@ A field nothing observed is `null`, an observed-empty list is `[]`, and an obser
 
 QID nodes carry no `state`: they are reference data, not assertions.
 
+**Claimed reference edges.** The reference edges qualys alone writes are claimed so that a superseded edge retires (qualys-tap#149):
+- a host's `TRACKS_HOST` and `TRACKS_EC2_INSTANCE`, outbound from the qualys host, claimed for each type this run sent from it;
+- a finding's `DETAILS_COMPLIANCE_FINDING`, inbound to the finding, complete only when every detection behind the finding was written this run;
+- a QID's `ABOUT_VULNERABILITY`, outbound from the QID, claimed only when the knowledge base returned it this run.
+
+A run that cannot say it saw each host once, or that drifted (ID3), claims partial.
+
+**Retiring needs an armed collector.** Core applies a run's edge-authority claims (these, and the carrier, found-on and child-tag claims) only on a Collector whose reconcile authority an operator has armed: `manage.py arm_reconcile <collector_registry> --on --as <operator>`. Arming stays a manual operator act (George, Q47a). Until it is armed, superseded edges stay, and a run that sent any complete claim warns `RECONCILE_AUTHORITY_OFF` with the count (qualys-tap#151).
+
 #### Acceptance Criteria
 
 | ACID | Title | Status | Description | Notes |
@@ -471,6 +480,8 @@ QID nodes carry no `state`: they are reference data, not assertions.
 | req-qualys-states-5 | Withdrawn Host, Untouched Detections | Proposed | A host absent from a complete read of the standing scope becomes `withdrawn` and none of its detections change state; a window read, a narrower read and the first read after a scope change withdraw nothing; a test sets a standing asset-group scope and withdraws a host that left the group. | Ruled 2026-11-20 (Q7c). |
 | req-qualys-states-6 | Nothing Is Deleted | Proposed | No run deletes a node the plugin wrote. | |
 | req-qualys-states-7 | Claimed Edge Removals Can Apply | Proposed | A run that writes its detections records one completeness surface for the detection listing (`subscription.host_detections`, subject the subscription key, `edge_type` null, its own walk, admission, filter and batches), so core's reconcile phase runs and applies the run's edge-authority claims (a finding's changed carriers) under the Collector's reconcile authority; with no containment edge named and no qualys type declaring `CONTAINMENT_EDGES`, core derives no retirement candidate, so host withdrawal stays this plugin's. | Ruled 2026-11-29 (Q59). The authority is an operator act per install: `manage.py arm_reconcile <collector> --on --as <operator>`. `test_qualys_collector.py::TestFirstRun::test_the_run_states_its_detection_listing_and_delegates_no_retirement`. |
+| req-qualys-states-8 | Own Reference Edges Are Claimed | Proposed | A whole run sends a complete claim for each qualys host's `TRACKS_HOST` and `TRACKS_EC2_INSTANCE` it wrote, each finding's `DETAILS_COMPLIANCE_FINDING` whose detections it wrote all of, and each returned QID's `ABOUT_VULNERABILITY`; two-run tests retire the superseded edge of each of the first three. | qualys-tap#149 |
+| req-qualys-states-9 | Unarmed Collector Warns | Proposed | A run that sends a complete claim on a Collector whose reconcile authority is off warns `RECONCILE_AUTHORITY_OFF` with the count and the command that arms it; an armed collector, or a run with no complete claim, does not. | Ruled 2026-12-11 (Q47a); qualys-tap#151 |
 
 ### The Detection Read
 ----

@@ -221,3 +221,14 @@ def hold_subscription(key: str) -> Iterator[None]:
             # the session, which releases it; inside a caller's transaction (a test) it ends with that session.
             if not connection.in_atomic_block:
                 connection.close()
+
+
+def reconcile_armed(collector_entity_id: Any) -> bool:
+    """Whether an operator armed reconcile authority on this Collector (``manage.py arm_reconcile``; qualys-tap#151).
+
+    Core applies a run's edge-authority claims only under it, and it is off until an operator arms it (George,
+    Q47a: arming stays a manual operator act).
+    """
+    from tap_cares.models import Collector
+
+    return Collector.objects.filter(entity_id=collector_entity_id, reconcile_authority=True).exists()

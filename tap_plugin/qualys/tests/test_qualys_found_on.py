@@ -147,15 +147,15 @@ def test_a_host_another_writer_holds_keeps_its_dimensions(monkeypatch: pytest.Mo
     from tap_grid.registry import get_model_class
     from tap_grid.services import create_node
 
-    held = {key_dimensions.HOST_TYPE: key_dimensions.AWS_EC2, "tap.computing.cloud": "aws"}
+    held = {key_dimensions.HOST_TYPE: shared_host.EC2_HOST_TYPE, "tap.computing.cloud": "aws"}
     assert create_node(shared_host.HOST_TYPE, {"stable_id": INSTANCE, "name": "web-1", "kind": "virtual_machine"}, dimensions=held).success
     model = get_model_class(shared_host.HOST_TYPE)
-    host = model.find_existing(**{key_dimensions.HOST_TYPE_ENTRY: key_dimensions.AWS_EC2, "stable_id": INSTANCE})
+    host = model.find_existing(**{key_dimensions.HOST_TYPE_ENTRY: shared_host.EC2_HOST_TYPE, "stable_id": INSTANCE})
     before = (host.entity.version, dict(view(host.entity.dimensions)))
     runconfig.install(monkeypatch, {"api_host": HOST, "username": "acme_ro", "password": PASSWORD, "account_source": "none",
                                     "sources": {"tags": False, "host_assets": host_assets}})
     _collector(monkeypatch, _router()).run()
-    host = model.find_existing(**{key_dimensions.HOST_TYPE_ENTRY: key_dimensions.AWS_EC2, "stable_id": INSTANCE})
+    host = model.find_existing(**{key_dimensions.HOST_TYPE_ENTRY: shared_host.EC2_HOST_TYPE, "stable_id": INSTANCE})
     host.entity.refresh_from_db()
     assert (host.entity.version, dict(view(host.entity.dimensions))) == before  # never re-enveloped
     assert view(host.entity.dimensions)["tap.computing.cloud"] == "aws" and (host.name, host.kind) == ("web-1", "virtual_machine")
@@ -315,5 +315,5 @@ def test_an_inventoried_qualys_host_survives_a_detections_only_run(monkeypatch: 
     old.entity.refresh_from_db()
     assert old.entity.deleted_at is None
     assert Edge.objects.filter(edge_type=shared_host.INSTALLS_PACKAGE, from_entity_id=old.entity_id).exists()
-    new = model.find_existing(**{key_dimensions.HOST_TYPE_ENTRY: key_dimensions.AWS_EC2, "stable_id": INSTANCE})
+    new = model.find_existing(**{key_dimensions.HOST_TYPE_ENTRY: shared_host.EC2_HOST_TYPE, "stable_id": INSTANCE})
     assert new is not None and Edge.objects.filter(edge_type=neutral.FOUND_ON, to_entity_id=new.entity_id).exists()

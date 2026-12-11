@@ -103,7 +103,7 @@ class GridView(Protocol):
         ...
 
     def qid_records(self, key: str, qids: Iterable[str]) -> dict[str, dict[str, Any]]:
-        """The held QIDs' ``cve_list``, ``cvss_v2`` and ``cvss_v3``, for QIDs the knowledge base did not return this run."""
+        """The held QIDs' ``cve_list``, ``cvss_v2``, ``cvss_v3`` and ``kb_returned``, for QIDs the knowledge base did not return this run."""
         ...
 
     def host_detections(self, key: str, host_ids: Iterable[str]) -> dict[str, list[dict[str, Any]]]:
@@ -440,7 +440,10 @@ def _neutral(key: str, grid: GridView, result: Result, run_detections: dict[str,
     # Every QID the merged detections name, held ones included: a held open detection keeps its finding open.
     named = {d.qid for dets in run_detections.values() for d in dets}
     records = {qid: vulns[qid] for qid in named if qid in vulns}
-    records.update(grid.qid_records(key, named - set(records)))
+    for qid, row in grid.qid_records(key, named - set(records)).items():
+        # A QID the knowledge base returned without a CVE_LIST names none. Rows stored before that was read as []
+        # hold null beside kb_returned true; they are read as [] here, so they need no rewrite (qualys-tap#145).
+        records[qid] = {**row, "cve_list": []} if row.get("kb_returned") is True and row.get("cve_list") is None else row
     cves_by_qid = {qid: neutral.cve_ids(record.get("cve_list")) for qid, record in records.items()}
     # A host with a detection whose QID has no CVE list on record (not returned, or a stub) cannot be grouped
     # whole: that detection may name a CVE a finding on the host is about. Its claims say partial.

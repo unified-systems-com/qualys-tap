@@ -293,6 +293,23 @@ class TestVulnerabilityRecord:
         assert record["entity"]["dimensions"] == {"compliance": "vulnerability", "other.key": "kept"}
         assert record["node"]["cvss_score"] == 7.5
 
+    @pytest.mark.spec("req-qualys-neutral-5")
+    def test_a_qid_naming_several_cves_scores_none_of_them(self) -> None:
+        # A vendor advisory scored 10.0 that lists a CVE scored only by others must not make that CVE read 10.0 (Q47b).
+        result = decompose(_run(), _pages(), _kb(_vuln("6666666", "CVE-1", "CVE-2", v3="10.0")), FakeGrid())
+        records = {n["node"]["vuln_id"]: n["node"] for n in _of(result, neutral.VULNERABILITY_TYPE)}
+        assert records == {"CVE-1": {"vuln_id": "CVE-1"}, "CVE-2": {"vuln_id": "CVE-2"}}
+        assert result.counters["qids_not_scored_multi_cve"] == 1
+        (qid,) = [n["node"] for n in result.nodes if n["entity"]["ref"] == "q6666666"]
+        assert qid["cvss_v3"]["base"] == "10.0"  # the QID keeps its own score
+
+    @pytest.mark.spec("req-qualys-neutral-5")
+    def test_a_single_cve_qid_scores_its_cve_beside_a_multi_cve_qid(self) -> None:
+        # 6666666 is lower-numbered but names two CVEs, so 11827, naming only CVE-1, gives CVE-1 its score.
+        kb = _kb(_vuln("6666666", "CVE-1", "CVE-2", v3="10.0"), _vuln("11827", "CVE-1", v3="4.0"))
+        records = {n["node"]["vuln_id"]: n["node"].get("cvss_score") for n in _of(decompose(_run(), _pages(), kb, FakeGrid()), neutral.VULNERABILITY_TYPE)}
+        assert records == {"CVE-1": 4.0, "CVE-2": None}
+
     def test_scored_held_record_is_not_written(self) -> None:
         grid = FakeGrid()
         grid.vulns = {"CVE-1": {"scored": True, "dimensions": {}}}

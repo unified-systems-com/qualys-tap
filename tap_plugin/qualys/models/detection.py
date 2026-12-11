@@ -8,6 +8,14 @@ from tap_grid.event_time import Moment
 from tap_grid.models import BaseModel
 
 _STR_OR_NULL = {"type": ["string", "null"]}
+#: Why a detection left the open set without Qualys reporting it Fixed (George, Q47c, Q48b; qualys-tap#147, #150).
+#: Each happens only where the run configuration opts in.
+WITHDRAWAL_REASONS = (
+    "absent from a complete read",  # the host is still reported, this detection is not (absence_retires)
+    "host absent from a complete read",  # the host itself left the standing scope (absence_retires)
+    "ignored in Qualys",  # IS_IGNORED or IS_DISABLED is 1: the operator's decision in Qualys (ignored_leaves_open_set)
+)
+
 #: The four parse states (req-qualys-parsers-1).
 PARSE_STATES = ("parsed", "no_parser", "parser_failed", "not_applicable")
 
@@ -80,8 +88,10 @@ class QualysDetection(BaseModel):
         "qds_severity": _STR_OR_NULL,
         "qds_factors": {"type": ["array", "null"], "items": {"type": "object"}},
         "results": _STR_OR_NULL,
-        "state": {"type": ["string", "null"], "enum": ["open", "resolved", None]},
+        "state": {"type": ["string", "null"], "enum": ["open", "resolved", "withdrawn", None]},
         "resolution_source": {"type": ["string", "null"], "enum": ["qualys_fixed", None]},
+        "withdrawn_in_run": _STR_OR_NULL,
+        "withdrawal_reason": {"type": ["string", "null"], "enum": [*WITHDRAWAL_REASONS, None]},
         "parse_state": {"type": ["string", "null"], "enum": [*PARSE_STATES, None]},
         "parser_version": _STR_OR_NULL,
         "package_observations": {"type": ["array", "null"], "items": {"type": "object"}},
@@ -132,7 +142,18 @@ class QualysDetection(BaseModel):
         null=True, blank=True, default=None, help_text="RESULTS in full, as returned; in no key, digest or index (req-qualys-detection-4)."
     )
     state = models.CharField(
-        max_length=16, null=True, blank=True, default=None, help_text="open, or resolved exactly when Qualys reports Fixed (req-qualys-states-3)."
+        max_length=16,
+        null=True,
+        blank=True,
+        default=None,
+        help_text="open; resolved exactly when Qualys reports Fixed (req-qualys-states-3); withdrawn when it left the open "
+        "set without a fix, which only an opted-in run configuration does (req-qualys-states-10, -11).",
+    )
+    withdrawn_in_run = models.CharField(
+        max_length=64, null=True, blank=True, default=None, help_text="The run_id that withdrew the detection; null unless withdrawn."
+    )
+    withdrawal_reason = models.CharField(
+        max_length=64, null=True, blank=True, default=None, help_text="Why it was withdrawn, one of WITHDRAWAL_REASONS; null unless withdrawn."
     )
     resolution_source = models.CharField(
         max_length=16, null=True, blank=True, default=None, help_text="qualys_fixed when resolved; null while open."

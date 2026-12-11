@@ -98,6 +98,10 @@ class Subscription:
     aws_network_owner: str
     #: How long after the last complete read the next run reads the whole standing scope again (Q48e; qualys-tap#148).
     complete_read_interval: timedelta
+    #: Whether absence from a fully complete read withdraws open detections and their findings (Q48; qualys-tap#147).
+    absence_retires: bool
+    #: Whether a detection Qualys reports ignored or disabled is withdrawn (Q47c, Q50; qualys-tap#150).
+    ignored_leaves_open_set: bool
 
     @property
     def standing_scope(self) -> dict[str, Any]:
@@ -239,15 +243,21 @@ def settings_3_to_4(settings: dict[str, Any]) -> dict[str, Any]:
 def settings_4_to_5(settings: dict[str, Any]) -> dict[str, Any]:
     """The run-configuration step from schema version 4 to 5 (George, Q48e; qualys-tap#148): pure, never filling in.
 
-    Version 5 requires ``complete_read_interval_hours``, which replaced a fixed seven days. Settings that already
-    declare it pass through. Settings that do not are refused, naming it, because how often a run pays for a
-    complete read is the operator's to say.
+    Version 5 requires three settings: ``complete_read_interval_hours``, which replaced a fixed seven days (Q48e);
+    ``absence_retires`` (Q48; qualys-tap#147); and ``ignored_leaves_open_set`` (Q47c, Q50; qualys-tap#150). Settings that
+    already declare all three pass through. Settings that do not are refused, naming each missing one, because how
+    often a run pays for a complete read, and whether Qualys's absence or its ignore flag closes anything, are the
+    operator's to say.
     """
-    if "complete_read_interval_hours" not in settings:
-        raise ValueError(
-            "complete_read_interval_hours must be declared: the hours after the last complete read before the next "
-            "run reads the whole scope again (168 reads what an earlier version read; 0 makes every run complete)"
-        )
+    hints = {
+        "complete_read_interval_hours": "the hours after the last complete read before the next run reads the whole scope "
+        "again (168 reads what an earlier version read; 0 makes every run complete)",
+        "absence_retires": "whether absence from a complete read withdraws open detections (false keeps what an earlier version did)",
+        "ignored_leaves_open_set": "whether a detection ignored or disabled in Qualys is withdrawn (false keeps what an earlier version did)",
+    }
+    missing = [name for name in hints if name not in settings]
+    if missing:
+        raise ValueError("version 5 settings must declare " + "; ".join(f"{name}: {hints[name]}" for name in missing))
     return settings
 
 
@@ -301,6 +311,8 @@ def subscription_from_settings(settings: Mapping[str, Any], instance_name: str) 
         account_source=data["account"]["source"],
         aws_network_owner=data["integrations"]["aws_network_owner"],
         complete_read_interval=timedelta(hours=data["complete_read_interval_hours"]),
+        absence_retires=data["absence_retires"],
+        ignored_leaves_open_set=data["ignored_leaves_open_set"],
     )
 
 

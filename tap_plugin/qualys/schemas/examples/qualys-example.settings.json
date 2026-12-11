@@ -4,5 +4,7 @@
   "integrations": {"aws": false, "aws_network_owner": "unknown"},
   "networks": {"mode": "declared", "default": "corp"},
   "account": {"source": "gateway_token"},
-  "complete_read_interval_hours": 168
+  "complete_read_interval_hours": 168,
+  "absence_retires": false,
+  "ignored_leaves_open_set": false
 }

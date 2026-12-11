@@ -150,6 +150,8 @@ def _settings(**overrides: Any) -> dict[str, Any]:
         "networks": {"mode": "none"},
         "account": {"source": "gateway_token"},
         "complete_read_interval_hours": 168,
+        "absence_retires": False,
+        "ignored_leaves_open_set": False,
     }
     settings.update(overrides)
     return {k: v for k, v in settings.items() if v is not None}
@@ -174,12 +176,25 @@ class TestSettings:
             cred.settings_3_to_4({**_settings(), "subscription": "acme-prod"})
         assert cred.settings_3_to_4(_settings()) == _settings()
 
-    def test_version_4_settings_without_an_interval_are_refused_not_migrated(self) -> None:
-        # The step to version 5 refuses rather than fill in seven days (George, Q48e; qualys-tap#148).
-        v4 = {k: v for k, v in _settings().items() if k != "complete_read_interval_hours"}
-        with pytest.raises(ValueError, match="complete_read_interval_hours"):
+    @pytest.mark.parametrize("dropped", [("complete_read_interval_hours",), ("absence_retires",), ("ignored_leaves_open_set",),
+                                         ("complete_read_interval_hours", "absence_retires", "ignored_leaves_open_set")])
+    def test_version_4_settings_are_refused_naming_each_missing_setting(self, dropped: tuple[str, ...]) -> None:
+        # The step to version 5 refuses rather than fill in seven days or an answer on absence or ignore flags
+        # (George, Q48e, Q48, Q50; qualys-tap#147, #148, #150).
+        v4 = {k: v for k, v in _settings().items() if k not in dropped}
+        with pytest.raises(ValueError) as refused:
             cred.settings_4_to_5(v4)
+        assert all(name in str(refused.value) for name in dropped)
         assert cred.settings_4_to_5(_settings()) == _settings()
+
+    @pytest.mark.parametrize("name", ["absence_retires", "ignored_leaves_open_set"])
+    def test_the_opt_ins_are_required_booleans(self, name: str) -> None:
+        assert getattr(cred.subscription_from_settings(_settings(**{name: True}), "acme-prod"), name) is True
+        for bad in ("true", 1):
+            with pytest.raises(cred.SettingsError, match=name):
+                cred.subscription_from_settings(_settings(**{name: bad}), "acme-prod")
+        with pytest.raises(cred.SettingsError, match="required"):
+            cred.subscription_from_settings({k: v for k, v in _settings().items() if k != name}, "acme-prod")
 
     @pytest.mark.parametrize(("hours", "interval"), [(0, timedelta(0)), (24, timedelta(days=1)), (100000, timedelta(hours=100000))])
     def test_the_interval_is_whole_hours_from_zero_with_no_ceiling(self, hours: int, interval: timedelta) -> None:

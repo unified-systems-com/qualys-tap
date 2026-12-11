@@ -345,6 +345,8 @@ class QualysCollector(CollectorBase):
             source="api",
             # With detections switched off nothing of the standing scope was read: never complete, never a window.
             read_kind=got.read_kind if detections_on else NARROWER,
+            absence_retires=subscription.absence_retires,
+            ignored_leaves_open_set=subscription.ignored_leaves_open_set,
             started_at=started,
             read_at=started,
             applied_filter=got.applied_filter,

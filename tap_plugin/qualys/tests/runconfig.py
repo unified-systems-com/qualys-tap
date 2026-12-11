@@ -49,6 +49,8 @@ def split(legacy: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         "networks": {"mode": "declared", **networks} if networks else {"mode": "none"},
         "account": {"source": legacy.get("account_source", "powered_by")},
         "complete_read_interval_hours": legacy.get("complete_read_interval_hours", 168),
+        "absence_retires": legacy.get("absence_retires", False),
+        "ignored_leaves_open_set": legacy.get("ignored_leaves_open_set", False),
     }
     return data, settings
 

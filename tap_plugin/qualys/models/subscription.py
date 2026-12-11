@@ -54,6 +54,7 @@ class QualysSubscription(BaseModel):
         "standing_scope": {"type": ["object", "null"]},
         "watermark": _STR_OR_NULL,
         "last_complete_read_at": _STR_OR_NULL,
+        "complete_read_due": {"type": ["boolean", "null"]},
         "detection_api_version": _STR_OR_NULL,
         "knowledgebase_api_version": _STR_OR_NULL,
     }
@@ -104,6 +105,13 @@ class QualysSubscription(BaseModel):
     )
     last_complete_read_at = models.DateTimeField(
         null=True, blank=True, default=None, help_text="When the last complete read of the standing scope ran; null before one."
+    )
+    complete_read_due = models.BooleanField(
+        null=True,
+        blank=True,
+        default=None,
+        help_text="True when a host the grid held withdrawn came back in a read that was not complete, so the next run "
+        "reads the whole standing scope (George, Q48c); cleared by a complete read.",
     )
     detection_api_version = models.CharField(
         max_length=8, null=True, blank=True, default=None, help_text="The host detection API version last read."

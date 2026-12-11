@@ -110,6 +110,9 @@ def plan(held: dict[str, Any] | None, standing_scope: dict[str, Any], now: datet
         return Plan(COMPLETE, None)
     if (held.get("standing_scope") or {}) != standing_scope:
         return Plan(COMPLETE, None)
+    if held.get("complete_read_due"):
+        # A host the grid held withdrawn came back in a read that was not complete (George, Q48c; qualys-tap#147).
+        return Plan(COMPLETE, None)
     last_complete = held.get("last_complete_read_at")
     if not last_complete or now - _as_time(last_complete) >= complete_interval:
         return Plan(COMPLETE, None)

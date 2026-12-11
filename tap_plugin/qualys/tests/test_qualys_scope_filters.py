@@ -27,6 +27,8 @@ def _settings(scope: dict[str, Any]) -> dict[str, Any]:
         "networks": {"mode": "none"},
         "account": {"source": "none"},
         "complete_read_interval_hours": 168,
+        "absence_retires": False,
+        "ignored_leaves_open_set": False,
     }
 
 

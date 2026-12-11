@@ -147,6 +147,17 @@ class Group:
         return any(d.state == "open" for d in self.detections)
 
     @property
+    def status(self) -> str:
+        """open while any detection is; else withdrawn while any left without a fix (qualys-tap#147, #150); else resolved.
+
+        A withdrawn detection beside a fixed one never makes the finding read as remediated: Qualys stopped reporting
+        part of it, or the operator set it aside, and that is not a fix.
+        """
+        if self.open:
+            return "open"
+        return "withdrawn" if any(d.state == "withdrawn" for d in self.detections) else "resolved"
+
+    @property
     def read_this_run(self) -> bool:
         return any(d.ref is not None for d in self.detections)
 
@@ -208,7 +219,7 @@ def finding_node(ref: str, subscription_key: str, host_name: str, grp: Group, di
         **finding_key(subscription_key, grp.host_id, grp.cve),
         "name": name,
         "summary": (f"Qualys severity {severity}" if severity is not None else "")[:_MAX_SUMMARY],
-        "status": "open" if grp.open else "resolved",
+        "status": grp.status,
         # Left out where Qualys gave no first-found time, so a stored value is kept.
         **({"first_detected_at": first_detected_at} if first_detected_at else {}),
     }

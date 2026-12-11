@@ -177,7 +177,8 @@ class TestCarrier:
         result = decompose(_run(), _pages(), kb, FakeGrid())
         # One carrier claim and one found-on claim per finding (req-qualys-found-on-4).
         carriers = [c for c in result.authority if c["edge_type"] == neutral.CARRIES]
-        assert len(carriers) == 2 and len(result.authority) == 4
+        findings = [c for c in result.authority if c["anchor"]["entity_type"] == neutral.FINDING_TYPE]
+        assert len(carriers) == 2 and len(findings) == 6  # carriers, found-on and details, one each per finding
         assert {c["anchor"]["key"]["source_key"] for c in carriers} == {neutral.source_key(KEY, "1001", c) for c in ("CVE-1", "CVE-2")}
         assert all((c["direction"], c["read"]) == ("inbound", "complete") for c in carriers)
         assert document(result, _run())["batches"][0]["edge_cases"] == {"authority": result.authority}
@@ -199,7 +200,9 @@ class TestReviewRound1:
     def test_a_qid_with_no_cve_list_makes_its_host_partial(self) -> None:
         # 11827 is on the host but the knowledge base did not return it and the grid holds no list for it.
         result = decompose(_run(), _pages(), _kb(_vuln("6666666", "CVE-1")), FakeGrid())
-        assert result.authority and {c["read"] for c in result.authority} == {"partial"}
+        # The host's finding claims; the returned QID's own CVE claim is about the QID, not the host (qualys-tap#149).
+        host_claims = [c for c in result.authority if c["anchor"]["entity_type"] == neutral.FINDING_TYPE]
+        assert host_claims and {c["read"] for c in host_claims} == {"partial"}
         assert result.counters["hosts_with_unknown_qids"] == 1
 
     def test_a_held_finding_is_not_resolved_on_a_host_with_unknown_qids(self) -> None:

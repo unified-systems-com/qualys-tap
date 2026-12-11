@@ -58,7 +58,7 @@ from tap_plugin.qualys.credential import (
 )
 from tap_plugin.qualys.decompose import Run, decompose, documents
 from tap_plugin.qualys.read_kind import NARROWER
-from tap_plugin.qualys.store import GridStore, hold_subscription, legacy_subscriptions, newest_read_time
+from tap_plugin.qualys.store import GridStore, hold_subscription, legacy_subscriptions, newest_read_time, reconcile_armed
 
 _SITE_RUN_STARTED = "7e3c"
 _SITE_CREDENTIAL_REFUSED = "283e"
@@ -76,6 +76,7 @@ _SITE_ACCOUNT_UNCONFIRMED = "5be1"
 _SITE_ACCOUNT_NOT_CHECKED = "a6f0"
 _SITE_IDENTITY_DRIFT = "d71f"
 _SITE_LEGACY_KEYS = "3a9c"
+_SITE_RECONCILE_OFF = "f05e"
 
 #: Tests replace this to serve recorded responses; the default is the real transport.
 client_factory = ReadOnlyClient
@@ -203,6 +204,25 @@ class QualysCollector(CollectorBase):
             admitted=admitted,
             applied_batches=written,
             reasons=reasons,
+        )
+
+    def _warn_if_unarmed(self, ctx: CollectionContext, qualified: str, claims: list[dict[str, Any]]) -> None:
+        """Say so when this run's complete claims will be held unapplied: reconcile authority is off (qualys-tap#151).
+
+        A complete claim is how a finding's changed carrier or host, a host's changed shared host or instance, and a
+        QID's changed CVEs retire the edge they superseded. Core applies one only on a Collector an operator armed
+        with ``manage.py arm_reconcile``; arming stays a manual operator act (George, Q47a).
+        """
+        complete = sum(1 for c in claims if c.get("read") == "complete")
+        if not complete or reconcile_armed(self.config.collector_entity_id):
+            return
+        ctx.report.warn(
+            _SITE_RECONCILE_OFF,
+            "RECONCILE_AUTHORITY_OFF",
+            f"{qualified}: {complete} complete edge-authority claim(s) will be held unapplied, because reconcile authority is off "
+            "on this collector, so edges a later read superseded stay. An operator arms it: "
+            "manage.py arm_reconcile <collector_registry> --on --as <operator>.",
+            message_data={"credential": qualified, "complete_claims": complete, "collector": str(self.config.collector_entity_id)},
         )
 
     def run(self, ctx: CollectionContext) -> None:
@@ -377,6 +397,7 @@ class QualysCollector(CollectorBase):
                 written.extend(str(b.batch_entity_id) for b in imported.imported_batches)
             if subscription.sources["detections"]:
                 self._record_detection_surface(ctx, subscription, got, result, started, written)
+            self._warn_if_unarmed(ctx, credential.qualified, result.authority)
         line = (f"{credential.qualified}: {result.read_kind} read, {len(got.pages)} page(s), {result.counters.get('hosts', 0)} host(s), "
                 f"{result.counters.get('detections', 0)} detection(s), {result.counters.get('neutral_findings', 0)} neutral finding(s), "
                 f"{result.counters.get('tags', 0)} tag(s); "

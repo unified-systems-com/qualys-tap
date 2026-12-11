@@ -97,7 +97,7 @@ class TestHeldRows:
     def test_a_held_row_the_knowledge_base_did_not_return_stays_unknown(self, kb_returned: bool | None) -> None:
         result = self._decompose(self._grid(kb_returned))
         assert result.counters["hosts_with_unknown_qids"] == 1
-        assert {c["read"] for c in result.authority} == {"partial"}
+        assert {c["read"] for c in result.authority if c["anchor"]["entity_type"] == neutral.FINDING_TYPE} == {"partial"}
 
 
 @pytest.mark.django_db
@@ -114,4 +114,4 @@ class TestTwoRuns:
         assert finding.status == "resolved"
         assert "findings_not_resolved_unknown_qids" not in second.counters
         claims: dict[str, Any] = {c["edge_type"]: c["read"] for c in second.authority if c["anchor"]["entity_type"] == neutral.FINDING_TYPE}
-        assert claims == {neutral.CARRIES: "complete", neutral.FOUND_ON: "complete"}
+        assert claims == {neutral.CARRIES: "complete", neutral.FOUND_ON: "complete", neutral.DETAILS: "complete"}

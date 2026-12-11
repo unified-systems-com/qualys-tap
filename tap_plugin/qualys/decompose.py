@@ -466,14 +466,20 @@ def _neutral(key: str, grid: GridView, result: Result, run_detections: dict[str,
         groups = [g for g in groups if g not in unsettled]
 
     # The shared vulnerability records: every CVE a QID returned this run names, and every CVE a written finding
-    # concerns; a held detection's CVE that no written finding concerns is not touched. Where several QIDs name one
-    # CVE, the score comes from the lowest-numbered QID that has one, so the result never depends on read order.
+    # concerns; a held detection's CVE that no written finding concerns is not touched. A score comes only from a QID
+    # that names exactly that one CVE: a QID naming several scores the advisory, not each CVE, and its score stays on the
+    # QID (George, Q47b; qualys-tap#146). Where several such QIDs name one CVE, the lowest-numbered with a score gives
+    # it, so the result never depends on read order.
     in_scope = {cve for qid in cves_by_qid if qid in vulns for cve in cves_by_qid[qid]} | {g.cve for g in groups}
     scores: dict[str, dict[str, Any]] = {cve: {} for cve in in_scope if neutral.usable_vuln_id(cve)}
     for qid in sorted(cves_by_qid, key=int):
-        for cve in cves_by_qid[qid]:
-            if cve in scores and not scores[cve]:
-                scores[cve] = neutral.cvss_of(records[qid])
+        if len(cves_by_qid[qid]) != 1:
+            if cves_by_qid[qid]:
+                result.count("qids_not_scored_multi_cve")
+            continue
+        (cve,) = cves_by_qid[qid]
+        if cve in scores and not scores[cve]:
+            scores[cve] = neutral.cvss_of(records[qid])
     held = grid.vulnerabilities(scores)
     defaults = grid.default_dimensions(neutral.VULNERABILITY_TYPE)
     for cve in sorted(scores):

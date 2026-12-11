@@ -538,6 +538,9 @@ def _neutral(key: str, grid: GridView, result: Result, run_detections: dict[str,
         result.authority.append(neutral.authority_claim(key, grp.host_id, grp.cve, complete=sure))
         # Where it was found, claimed like its carrier: a host that changed leaves no stale edge behind (PR #139).
         result.authority.append(neutral.found_on_claim(key, grp.host_id, grp.cve, complete=sure))
+        # Which detections detail it: whole only when every detection behind it was written this run. A held one this
+        # read did not return still details it, and a complete claim would retire its edge (qualys-tap#149).
+        result.authority.append(neutral.details_claim(key, grp.host_id, grp.cve, complete=sure and all(d.ref is not None for d in grp.detections)))
         found = (host_ends or {}).get(grp.host_id)
         if found is None:
             result.count("findings_found_on_unkeyed")
@@ -550,6 +553,32 @@ def _neutral(key: str, grid: GridView, result: Result, run_detections: dict[str,
             result.count("findings_found_on")
         result.count("neutral_findings")
         result.count("neutral_findings_open" if grp.open else "neutral_findings_resolved")
+#: The reference edges a Qualys host sends from itself; qualys is their only writer (qualys-tap#149).
+_HOST_REFERENCES = (shared_host.TRACKS_HOST, "TRACKS_EC2_INSTANCE__qualys")
+
+
+def _reference_claims(key: str, result: Result, returned: set[str]) -> None:
+    """One claim per host and per returned QID for the reference edges qualys alone writes (qualys-tap#149).
+
+    A host's ``TRACKS_HOST`` and ``TRACKS_EC2_INSTANCE`` edges, and a QID's ``ABOUT_VULNERABILITY`` edges, are written
+    only by qualys, so a complete claim retires exactly the edge a later read superseded and never another writer's.
+    A host is claimed only for the edge types this run sent from it: a host whose shared key or instance is not
+    known this run proposes no removal for that type. A QID is claimed only when the knowledge base returned it this
+    run, whose CVE list is then the whole set. A run that cannot say it saw each host once, or that was reached
+    somewhere new (owner ruling ID3), claims partial: no removal is proposed from it.
+    """
+    whole = (not result.partly_read_pages and not result.counters.get("hosts_repeated") and not result.counters.get("detections_unkeyable")
+             and not result.identity_drift)
+    sent = sorted({(e["edge"]["edge_type"], e["edge"]["from_ref"][1:]) for e in result.edges
+                   if e["edge"].get("edge_type") in _HOST_REFERENCES and str(e["edge"].get("from_ref", "")).startswith("h")})
+    for edge_type, host_id in sent:
+        result.authority.append({"edge_type": edge_type, "anchor": {"entity_type": QualysHost.ENTITY_TYPE, "key": {"subscription_key": key, "host_id": host_id}},
+                                 "direction": "outbound", "read": "complete" if whole else "partial"})
+    for qid in sorted(returned, key=int):
+        result.authority.append({"edge_type": neutral.ABOUT_VULNERABILITY, "anchor": {"entity_type": QualysQid.ENTITY_TYPE, "key": {"subscription_key": key, "qid": qid}},
+                                 "direction": "outbound", "read": "complete" if whole else "partial"})
+
+
 def _want_ec2(host_ref: str, host: dict[str, Any], wanted: dict[str, str], result: Result) -> None:
     """Note a host's EC2 instance id when Qualys says it is one (req-qualys-ec2-link-1, -5).
 
@@ -795,6 +824,7 @@ def decompose(run: Run, pages: list[DetectionPage], kb_pages: list[KnowledgeBase
 
     if run.tags is not None:
         _tags(key, run, grid, result)
+    _reference_claims(key, result, returned)
 
     # Withdrawal, and the record of a complete read: only a complete read with nothing partly read counts.
     # A complete read with no read time cannot say when the data was read, so it records no complete read and

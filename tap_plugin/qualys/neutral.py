@@ -259,3 +259,17 @@ def authority_claim(subscription_key: str, host_id: str, cve_id: str, *, complet
         "direction": "inbound",
         "read": "complete" if complete else "partial",
     }
+
+
+def details_claim(subscription_key: str, host_id: str, cve_id: str, *, complete: bool = True) -> dict[str, Any]:
+    """This run's statement that the detections it sends are every detection detailing the finding (qualys-tap#149).
+
+    ``DETAILS_COMPLIANCE_FINDING`` is qualys's own edge, so a complete claim retires only a detection that no longer
+    names the finding's CVE. ``complete`` false proposes no removal.
+    """
+    return {
+        "edge_type": DETAILS,
+        "anchor": {"entity_type": FINDING_TYPE, "key": finding_key(subscription_key, host_id, cve_id)},
+        "direction": "inbound",
+        "read": "complete" if complete else "partial",
+    }

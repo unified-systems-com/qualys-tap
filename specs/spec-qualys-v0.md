@@ -637,7 +637,7 @@ The node carries, as returned:
 - `VULN_TYPE`, `SEVERITY_LEVEL`, `TITLE`, `CATEGORY`, `PATCHABLE`, `PUBLISHED_DATETIME`, `LAST_SERVICE_MODIFICATION_DATETIME`;
 - the CVSS v2 and v3 base scores and vectors, and CVSS v4 where the 4.0 output carries it;
 - `VENDOR_REFERENCE_LIST`;
-- `CVE_LIST` as a list of identifiers, each with its URL.
+- `CVE_LIST` as a list of identifiers, each with its URL. Qualys's DTD requires at least one `CVE` inside `CVE_LIST`, so a returned QID that names no CVE leaves `CVE_LIST` out. That QID is stored as `[]`, observed-empty. A QID the knowledge base did not return keeps `null`, unknown. A held `null` beside `kb_returned` true, stored before this rule, is read as `[]` (qualys-tap#145).
 
 A QID a detection names but the knowledge base did not return is recorded on the run as not read. Its detections keep their `ABOUT_QID__qualys` edge to a QID node written with its id and `kb_returned` false, so a record the knowledge base never returned is told apart from one whose fields Qualys left empty. `kb_returned` is true once a record is read, and null before any read was attempted.
 

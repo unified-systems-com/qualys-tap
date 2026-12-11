@@ -293,7 +293,9 @@ def _vuln(node: Element) -> dict[str, Any]:
         "cvss_v2": _cvss(node.find("CVSS")),
         "cvss_v3": _cvss(node.find("CVSS_V3")),
         "vendor_references": _references(node.find("VENDOR_REFERENCE_LIST"), "VENDOR_REFERENCE"),
-        "cve_list": _references(node.find("CVE_LIST"), "CVE"),
+        # The DTD makes CVE_LIST one or more CVEs, so Qualys says "names none" only by leaving it out: a returned
+        # QID with no CVE_LIST names no CVE, which is observed-empty, not unknown (qualys-tap#145).
+        "cve_list": _references(node.find("CVE_LIST"), "CVE") or [],
     }
 
 

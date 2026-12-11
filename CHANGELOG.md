@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.19.3](https://github.com/unified-systems-com/qualys-tap/compare/v0.19.2...v0.19.3) (2026-12-11)
+
+
+### Bug Fixes
+
+* a knowledge-base QID with no CVE_LIST names no CVE ([739b76f](https://github.com/unified-systems-com/qualys-tap/commit/739b76fcaa46c7a5f1db193ef25686f1658fac8e))
+* a knowledge-base QID with no CVE_LIST names no CVE ([737dd4a](https://github.com/unified-systems-com/qualys-tap/commit/737dd4ab12afc4712f987c221485fb335006eaca))
+
 ## [0.19.2](https://github.com/unified-systems-com/qualys-tap/compare/v0.19.1...v0.19.2) (2026-12-11)
 
 

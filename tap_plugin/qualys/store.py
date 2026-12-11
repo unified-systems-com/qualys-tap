@@ -58,7 +58,7 @@ class GridStore:
         qids = list(qids)
         if not qids:
             return {}
-        rows = QualysQid.objects.filter(subscription_key=key, qid__in=qids).values("qid", "cve_list", "cvss_v2", "cvss_v3")
+        rows = QualysQid.objects.filter(subscription_key=key, qid__in=qids).values("qid", "cve_list", "cvss_v2", "cvss_v3", "kb_returned")
         return {row["qid"]: row for row in rows}
 
     def host_detections(self, key: str, host_ids: Iterable[str]) -> dict[str, list[dict[str, Any]]]:

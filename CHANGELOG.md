@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.19.4](https://github.com/unified-systems-com/qualys-tap/compare/v0.19.3...v0.19.4) (2026-12-11)
+
+
+### Bug Fixes
+
+* claim qualys's own reference edges and warn when no claim can apply ([b02bc4e](https://github.com/unified-systems-com/qualys-tap/commit/b02bc4e8a5668e1b7141565ebf4108a944c44fe2))
+* claim qualys's own reference edges and warn when no claim can apply ([c55ab7b](https://github.com/unified-systems-com/qualys-tap/commit/c55ab7bfee960e49f31bbad9a8867e54766271a8))
+* scope QLY-2's claim assertions to the finding claims ([c0dccb7](https://github.com/unified-systems-com/qualys-tap/commit/c0dccb76dd9e43b6789eb7f90b43a876dd468b10))
+* score a CVE only from a QID that names exactly that one CVE ([fe24209](https://github.com/unified-systems-com/qualys-tap/commit/fe242092cfaaf3a821a06d3c93fbc52faf73f899))
+* score a CVE only from a QID that names exactly that one CVE ([9587b1a](https://github.com/unified-systems-com/qualys-tap/commit/9587b1a4a9abc4c74a7a6fb2b5042636018a600a))
+
 ## [0.19.3](https://github.com/unified-systems-com/qualys-tap/compare/v0.19.2...v0.19.3) (2026-12-11)
 
 

@@ -44,7 +44,7 @@
         "source": {
           "type": "git",
           "url": "https://github.com/unified-systems-com/qualys-tap",
-          "rev": "v0.19.3",
+          "rev": "v0.19.4",
           "commit": "479975ec71040c6c9fb2616bee88fec4ca9604ba"
         }
       }

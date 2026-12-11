@@ -32,7 +32,9 @@ from tap_plugin.qualys.parsers.package_table import _unambiguous, ecosystem_of, 
 from tap_grid.natural_key import encode_key_part
 
 HOST_TYPE = "computing_core__host"
-EC2_HOST_TYPE = key_dimensions.AWS_EC2
+#: The host type of an EC2 instance's shared host: aws_core's convention, spelled here. computing_core stays
+#: AWS-agnostic and names no AWS type (George, atc2 Q25); ``req-qualys-installed-software-8`` guards it.
+EC2_HOST_TYPE = "aws-ec2"
 #: Qualys's own numbering, for a host with no issuer id Qualys can vouch for: its host id, within one subscription.
 QUALYS_HOST_TYPE = "qualys-host"
 TRACKS_HOST = "TRACKS_HOST__qualys"

@@ -55,11 +55,11 @@ def _host_model() -> Any:
 
 
 def _shared_host() -> Any:
-    return _host_model().find_existing(**{key_dimensions.HOST_TYPE_ENTRY: key_dimensions.AWS_EC2, "stable_id": INSTANCE})
+    return _host_model().find_existing(**{key_dimensions.HOST_TYPE_ENTRY: shared_host.EC2_HOST_TYPE, "stable_id": INSTANCE})
 
 
 def _hold_host(**fields: Any) -> None:
-    assert create_node(shared_host.HOST_TYPE, {"stable_id": INSTANCE, **fields}, dimensions={key_dimensions.HOST_TYPE: key_dimensions.AWS_EC2}).success
+    assert create_node(shared_host.HOST_TYPE, {"stable_id": INSTANCE, **fields}, dimensions={key_dimensions.HOST_TYPE: shared_host.EC2_HOST_TYPE}).success
 
 
 def _installs() -> set[tuple[str, str]]:
@@ -219,3 +219,31 @@ class TestHeldKeys:
         _hold_host(name="web-1")
         monkeypatch.setattr(model, "NATURAL_KEY", (key_dimensions.HOST_TYPE_ENTRY,))
         assert GridStore().held_keys(shared_host.HOST_TYPE, {("aws-ec2",), ("machine-id",)}) == {("aws-ec2",)}
+
+
+@pytest.mark.spec("req-qualys-installed-software-8")
+def test_qualys_takes_no_aws_name_from_computing_core() -> None:
+    """computing_core stays AWS-agnostic (George, atc2 Q25): qualys spells the EC2 host type itself."""
+    import ast
+    import re
+    from pathlib import Path
+
+    aws = re.compile(r"aws|ec2", re.IGNORECASE)
+    root = Path(shared_host.__file__).resolve().parent
+    hits = []
+    for path in sorted(root.rglob("*.py")):
+        tree = ast.parse(path.read_text(), str(path))
+        aliases = set()  # local names bound to a computing_core module
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("tap_plugin.computing_core"):
+                for alias in node.names:
+                    if aws.search(alias.name):
+                        hits.append(f"{path.name}:{node.lineno} imports {alias.name}")
+                    aliases.add(alias.asname or alias.name)
+            elif isinstance(node, ast.Import):
+                aliases.update(a.asname or a.name for a in node.names if a.name.startswith("tap_plugin.computing_core"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in aliases and aws.search(node.attr):
+                hits.append(f"{path.name}:{node.lineno} uses {node.value.id}.{node.attr}")
+    assert hits == [], hits
+    assert shared_host.EC2_HOST_TYPE == "aws-ec2"

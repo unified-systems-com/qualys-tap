@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.19.2](https://github.com/unified-systems-com/qualys-tap/compare/v0.19.1...v0.19.2) (2026-12-11)
+
+
+### Bug Fixes
+
+* spell the aws-ec2 host type in qualys, not computing_core's AWS_EC2 ([6e4937a](https://github.com/unified-systems-com/qualys-tap/commit/6e4937ab65fae03c35f304a2c333bc120549964f))
+* spell the aws-ec2 host type in qualys, not computing_core's AWS_EC2 ([80ddba0](https://github.com/unified-systems-com/qualys-tap/commit/80ddba0cb47bfd0ce0a0cb7e733db2de92515a6d))
+
 ## [0.19.1](https://github.com/unified-systems-com/qualys-tap/compare/v0.19.0...v0.19.1) (2026-12-10)
 
 

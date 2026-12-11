@@ -1,5 +1,5 @@
 manifest_version = "0"
-plugin_version = "0.19.1" # x-release-please-version
+plugin_version = "0.19.2" # x-release-please-version
 requires_tap = ">=0.7.1"  # 0.7.1 carries the instance identity the envelope's instance_name rides on: x-tap-instance, confirm_instance and acknowledge_instance_id (tap#1862, owner rulings IR1-IR7), and the boot-record identity block (tap#1731); 0.6.4 brought the run report (tap#1459); 0001_baseline depends on tap_grid 0001_baseline (core v0.6.0: the migration reset)
 slug = "qualys"
 name = "Qualys TAP"
@@ -51,4 +51,4 @@ dimension = "grift/dimension.grift.json"
 [[boot.records]]
 name = "ci"
 description = "RESERVED NAME (req-boot-bootstrap-ci-record): the stack this plugin's own tests run in - depends_on closure + self, offline, credential-free. The consumer flips self to editable."
-sha256 = "9ec52778a6a696672d3a760e65369f6d8c08793804c830f07c4fedf0262ba7bb"
+sha256 = "315765b3b09db37505b185b42d38cac17f8770ee91f924b48cc90f49f4799352"

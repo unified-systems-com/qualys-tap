@@ -55,6 +55,7 @@ from tap_plugin.qualys.credential import (
     settings_1_to_2,
     settings_2_to_3,
     settings_3_to_4,
+    settings_4_to_5,
 )
 from tap_plugin.qualys.decompose import Run, decompose, documents
 from tap_plugin.qualys.read_kind import NARROWER
@@ -145,10 +146,10 @@ class QualysCollector(CollectorBase):
     # The run configuration (req-qualys-run-configuration, req-tap-cares-runconfig-schema-1).
     CONFIG_SCHEMA: ClassVar[dict[str, Any]] = settings_schema()
     # Version 2 added the scope filters (req-qualys-scope-filters), version 3 the AWS network owner (req-qualys-aws-4),
-    # version 4 moved the subscription label into the envelope as instance_name (owner ruling IR1); each step refuses
-    # rather than fill a setting in.
-    CONFIG_SCHEMA_VERSION: ClassVar[int] = 4
-    CONFIG_MIGRATIONS: ClassVar[dict[int, Any]] = {2: settings_1_to_2, 3: settings_2_to_3, 4: settings_3_to_4}
+    # version 4 moved the subscription label into the envelope as instance_name (owner ruling IR1), version 5 made the
+    # complete-read interval a declared setting (George, Q48e); each step refuses rather than fill a setting in.
+    CONFIG_SCHEMA_VERSION: ClassVar[int] = 5
+    CONFIG_MIGRATIONS: ClassVar[dict[int, Any]] = {2: settings_1_to_2, 3: settings_2_to_3, 4: settings_3_to_4, 5: settings_4_to_5}
     # Two runs of one configuration read the same subscription: they serialize on hold_subscription and the
     # later one writes nothing, so a second concurrent run only spends reads.
     OVERLAP_WITHIN_CONFIGURATION: ClassVar[bool] = False
@@ -302,7 +303,7 @@ class QualysCollector(CollectorBase):
             )
             return None, "legacy_keys"
         grid = GridStore()
-        the_plan = live.plan(grid.subscription(subscription.key), subscription.standing_scope, started)
+        the_plan = live.plan(grid.subscription(subscription.key), subscription.standing_scope, started, subscription.complete_read_interval)
         username, password = credential.basic
         client = client_factory(credential.api_host, username, password, ca_bundle=credential.ca_bundle)
         try:

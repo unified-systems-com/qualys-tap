@@ -10,7 +10,8 @@
     "sources",
     "integrations",
     "networks",
-    "account"
+    "account",
+    "complete_read_interval_hours"
   ],
   "properties": {
     "scope": {
@@ -244,6 +245,11 @@
           ]
         }
       }
+    },
+    "complete_read_interval_hours": {
+      "description": "How many hours after the last complete read the next run reads the whole standing scope again, so absence can be judged (req-qualys-detection-read; George, Q48e, qualys-tap#148). Runs in between read only what changed since the watermark. 0 makes every run a complete read. Required, with no default: how often to pay for a complete read is the operator's choice. A first run, or a run whose standing scope changed, is planned complete whatever this says.",
+      "type": "integer",
+      "minimum": 0
     }
   }
 }

@@ -55,8 +55,6 @@ from tap_plugin.qualys.parse import (
 )
 from tap_plugin.qualys.read_kind import COMPLETE, WINDOW
 
-#: How often a complete read is repeated so withdrawal can be judged (req-qualys-detection-read).
-COMPLETE_INTERVAL = timedelta(days=7)
 #: How far before the watermark a window read starts, so a detection processed during the last read is kept.
 WINDOW_OVERLAP = timedelta(hours=1)
 #: Qualys's documented default page size.
@@ -101,14 +99,19 @@ class Plan:
     window_start: datetime | None
 
 
-def plan(held: dict[str, Any] | None, standing_scope: dict[str, Any], now: datetime) -> Plan:
-    """Complete or window, from what the grid holds of the subscription (req-qualys-detection-read)."""
+def plan(held: dict[str, Any] | None, standing_scope: dict[str, Any], now: datetime, complete_interval: timedelta) -> Plan:
+    """Complete or window, from what the grid holds of the subscription (req-qualys-detection-read).
+
+    ``complete_interval`` is the run configuration's ``complete_read_interval_hours`` (George, Q48e): how long after the
+    last complete read the next run reads the whole standing scope again so absence can be judged. Zero makes every
+    run complete.
+    """
     if not held or not held.get("watermark"):
         return Plan(COMPLETE, None)
     if (held.get("standing_scope") or {}) != standing_scope:
         return Plan(COMPLETE, None)
     last_complete = held.get("last_complete_read_at")
-    if not last_complete or now - _as_time(last_complete) >= COMPLETE_INTERVAL:
+    if not last_complete or now - _as_time(last_complete) >= complete_interval:
         return Plan(COMPLETE, None)
     return Plan(WINDOW, _as_time(held["watermark"]) - WINDOW_OVERLAP)
 

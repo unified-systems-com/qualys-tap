@@ -5,6 +5,7 @@ Test passwords are assembled at run time so no credential-shaped literal sits in
 """
 
 import json
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -148,6 +149,7 @@ def _settings(**overrides: Any) -> dict[str, Any]:
         "integrations": {"aws": False, "aws_network_owner": "unknown"},
         "networks": {"mode": "none"},
         "account": {"source": "gateway_token"},
+        "complete_read_interval_hours": 168,
     }
     settings.update(overrides)
     return {k: v for k, v in settings.items() if v is not None}
@@ -171,6 +173,27 @@ class TestSettings:
         with pytest.raises(ValueError, match="instance_name"):
             cred.settings_3_to_4({**_settings(), "subscription": "acme-prod"})
         assert cred.settings_3_to_4(_settings()) == _settings()
+
+    def test_version_4_settings_without_an_interval_are_refused_not_migrated(self) -> None:
+        # The step to version 5 refuses rather than fill in seven days (George, Q48e; qualys-tap#148).
+        v4 = {k: v for k, v in _settings().items() if k != "complete_read_interval_hours"}
+        with pytest.raises(ValueError, match="complete_read_interval_hours"):
+            cred.settings_4_to_5(v4)
+        assert cred.settings_4_to_5(_settings()) == _settings()
+
+    @pytest.mark.parametrize(("hours", "interval"), [(0, timedelta(0)), (24, timedelta(days=1)), (100000, timedelta(hours=100000))])
+    def test_the_interval_is_whole_hours_from_zero_with_no_ceiling(self, hours: int, interval: timedelta) -> None:
+        assert cred.subscription_from_settings(_settings(complete_read_interval_hours=hours), "acme-prod").complete_read_interval == interval
+
+    @pytest.mark.parametrize("bad", [-1, "24", 1.5, 24.0])
+    def test_an_interval_that_is_not_whole_non_negative_hours_is_refused(self, bad: Any) -> None:
+        with pytest.raises(cred.SettingsError, match="complete_read_interval_hours"):
+            cred.subscription_from_settings(_settings(complete_read_interval_hours=bad), "acme-prod")
+
+    def test_the_interval_is_required(self) -> None:
+        settings = {k: v for k, v in _settings().items() if k != "complete_read_interval_hours"}
+        with pytest.raises(cred.SettingsError, match="required"):
+            cred.subscription_from_settings(settings, "acme-prod")
 
     @pytest.mark.parametrize(("scope", "standing"), [({"by": "tags", "tag_ids": [9, 3], "exclude_tag_ids": [], "max_days_since_last_vm_scan": None}, {"tag_ids": [3, 9]}), ({"by": "asset_groups", "asset_group_ids": [4], "max_days_since_last_vm_scan": None}, {"asset_group_ids": [4]})])
     def test_scope(self, scope: dict[str, Any], standing: dict[str, list[int]]) -> None:

@@ -1,6 +1,6 @@
 """The scope's two filters: scan age and excluded tags (req-qualys-scope-filters)."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -16,6 +16,7 @@ from tap_plugin.qualys.tests.test_qualys_decompose import KEY, FakeGrid, _comple
 
 HOST = "https://qualysapi.qg2.apps.qualys.com"
 NOW = datetime(2026, 11, 29, 12, tzinfo=UTC)
+WEEK = timedelta(days=7)
 
 
 def _settings(scope: dict[str, Any]) -> dict[str, Any]:
@@ -25,6 +26,7 @@ def _settings(scope: dict[str, Any]) -> dict[str, Any]:
         "integrations": {"aws": False, "aws_network_owner": "unknown"},
         "networks": {"mode": "none"},
         "account": {"source": "none"},
+        "complete_read_interval_hours": 168,
     }
 
 
@@ -114,17 +116,17 @@ class TestRecordedOnlyWhenFiltering:
 
     def test_a_subscription_recorded_before_the_filters_plans_a_window(self) -> None:
         standing = cred.subscription_from_settings(_settings(_tags()), "acme-prod").standing_scope
-        assert live.plan(self.HELD, standing, NOW).read_kind == WINDOW
+        assert live.plan(self.HELD, standing, NOW, WEEK).read_kind == WINDOW
 
     @pytest.mark.parametrize("change", [{"max_days_since_last_vm_scan": 30}, {"exclude_tag_ids": [5]}])
     def test_declaring_a_filter_is_a_scope_change(self, change: dict[str, Any]) -> None:
         standing = cred.subscription_from_settings(_settings(_tags(**change)), "acme-prod").standing_scope
-        assert live.plan(self.HELD, standing, NOW).read_kind == COMPLETE
+        assert live.plan(self.HELD, standing, NOW, WEEK).read_kind == COMPLETE
 
     def test_changing_the_age_is_a_scope_change(self) -> None:
         held = {**self.HELD, "standing_scope": {"tag_ids": [3, 7], "max_days_since_last_vm_scan": 30}}
         standing = cred.subscription_from_settings(_settings(_tags(max_days_since_last_vm_scan=60)), "acme-prod").standing_scope
-        assert live.plan(held, standing, NOW).read_kind == COMPLETE
+        assert live.plan(held, standing, NOW, WEEK).read_kind == COMPLETE
 
 
 @pytest.mark.spec("req-qualys-scope-filters-5")

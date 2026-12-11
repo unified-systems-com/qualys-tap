@@ -3,5 +3,6 @@
   "sources": {"detections": true, "knowledgebase": true, "tags": true, "host_assets": false},
   "integrations": {"aws": false, "aws_network_owner": "unknown"},
   "networks": {"mode": "declared", "default": "corp"},
-  "account": {"source": "gateway_token"}
+  "account": {"source": "gateway_token"},
+  "complete_read_interval_hours": 168
 }

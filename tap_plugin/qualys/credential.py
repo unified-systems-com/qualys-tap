@@ -16,6 +16,7 @@ layer, the leak guard, ``.gitignore`` and redaction (req-qualys-connection-6). S
 
 import json
 from dataclasses import dataclass, field
+from datetime import timedelta
 from pathlib import Path
 from collections.abc import Mapping
 from typing import Any
@@ -95,6 +96,8 @@ class Subscription:
     account_source: str
     #: Who owns the VPCs, subnets and security groups the AWS integration mints (req-qualys-aws-4): one of NETWORK_OWNERS.
     aws_network_owner: str
+    #: How long after the last complete read the next run reads the whole standing scope again (Q48e; qualys-tap#148).
+    complete_read_interval: timedelta
 
     @property
     def standing_scope(self) -> dict[str, Any]:
@@ -233,6 +236,21 @@ def settings_3_to_4(settings: dict[str, Any]) -> dict[str, Any]:
     return settings
 
 
+def settings_4_to_5(settings: dict[str, Any]) -> dict[str, Any]:
+    """The run-configuration step from schema version 4 to 5 (George, Q48e; qualys-tap#148): pure, never filling in.
+
+    Version 5 requires ``complete_read_interval_hours``, which replaced a fixed seven days. Settings that already
+    declare it pass through. Settings that do not are refused, naming it, because how often a run pays for a
+    complete read is the operator's to say.
+    """
+    if "complete_read_interval_hours" not in settings:
+        raise ValueError(
+            "complete_read_interval_hours must be declared: the hours after the last complete read before the next "
+            "run reads the whole scope again (168 reads what an earlier version read; 0 makes every run complete)"
+        )
+    return settings
+
+
 def subscription_from_settings(settings: Mapping[str, Any], instance_name: str) -> Subscription:
     """Validate one run configuration's settings and key them by the envelope's ``instance_name``.
 
@@ -256,6 +274,8 @@ def subscription_from_settings(settings: Mapping[str, Any], instance_name: str) 
     # JSON Schema's integer admits 30.0, which would reach Qualys as "30.0" and be refused by the transport only
     # when the read is built; refused here instead, with the rest of the settings.
     numbers = [declared[MAX_DAYS], *[i for name in ("asset_group_ids", "tag_ids", EXCLUDE_TAG_IDS) for i in declared.get(name, ())]]
+    if type(data["complete_read_interval_hours"]) is not int:
+        raise SettingsError("complete_read_interval_hours is not a whole number of hours (such as 24.0); write it without a fraction")
     if any(n is not None and type(n) is not int for n in numbers):
         raise SettingsError("scope holds a number that is not a whole integer (such as 30.0); write it without a fraction")
     kind = _SCOPE_BY[declared["by"]]
@@ -280,6 +300,7 @@ def subscription_from_settings(settings: Mapping[str, Any], instance_name: str) 
         _networks=(networks["default"], tuple(sorted((networks.get("vpcs") or {}).items()))) if networks["mode"] == "declared" else None,
         account_source=data["account"]["source"],
         aws_network_owner=data["integrations"]["aws_network_owner"],
+        complete_read_interval=timedelta(hours=data["complete_read_interval_hours"]),
     )
 
 

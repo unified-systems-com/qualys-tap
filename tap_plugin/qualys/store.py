@@ -76,10 +76,18 @@ class GridStore:
         if not host_ids:
             return {}
         out: dict[str, list[dict[str, Any]]] = {}
-        fields = ("host_id", "qid", "unique_vuln_id", "state", "severity", "first_found_datetime", "package_observations")
+        fields = ("host_id", "qid", "unique_vuln_id", "state", "severity", "first_found_datetime", "package_observations",
+                  "withdrawal_reason", "withdrawn_in_run")
         for row in QualysDetection.objects.filter(subscription_key=key, host_id__in=host_ids).values(*fields):
             out.setdefault(row["host_id"], []).append(row)
         return out
+
+    def run_starts(self, key: str, run_ids: Iterable[str]) -> dict[str, Any]:
+        ids = list(run_ids)
+        if not ids:
+            return {}
+        rows = QualysScanRun.objects.filter(subscription_key=key, run_id__in=ids, started_at__isnull=False)
+        return dict(rows.values_list("run_id", "started_at"))
 
     def vulnerabilities(self, vuln_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
         """Held shared records by exact id; no alias is resolved and no case folded."""

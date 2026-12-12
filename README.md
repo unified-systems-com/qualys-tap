@@ -26,9 +26,14 @@ It also writes `compliance_core`'s neutral finding, one per Qualys host and CVE,
 - **Live:** the collector reads a Qualys subscription with a Reader user that has API access only. It sends GET requests only.
 - **From a file:** someone with Qualys access runs [`tools/qualys-export/`](tools/qualys-export/), a standalone read-only script, and the archive it produces is loaded onto the grid.
 
-## A detection stays open until Qualys says Fixed
+## A detection stays open until Qualys says Fixed, unless you opt in
 
-A detection resolves only when Qualys reports it Fixed. A detection that simply stops appearing never resolves, and neither does its neutral finding. That covers a host purged from Qualys, an ignored or disabled detection Qualys never re-tests, and a QID Qualys stops returning. This is deliberate (`req-qualys-states`), not a collector fault.
+A detection resolves only when Qualys reports it Fixed. By default, a detection that simply stops appearing never resolves or closes, and neither does its neutral finding. That covers a host purged from Qualys, an ignored or disabled detection Qualys never re-tests, and a QID Qualys stops returning. This is deliberate (`req-qualys-states`), not a collector fault.
+
+Two run-configuration settings let an operator choose otherwise. Each one **withdraws** the detection instead of resolving it: a withdrawn finding is closed and not remediated.
+
+- `absence_retires`: after a fully complete read, the open detections it did not return are withdrawn (`req-qualys-states-10`).
+- `ignored_leaves_open_set`: a detection Qualys reports ignored or disabled is withdrawn (`req-qualys-states-11`).
 
 ## Standing it up
 
@@ -42,7 +47,22 @@ The in-package `ci` record (`tap_plugin/qualys/boot/ci.boot.json`) installs exac
 
 ## Upgrading to v0.20.0
 
-v0.20.0 records where each finding was found, for VDR's per-host scoring (the stackarmor_vdr path).
+v0.20.0 makes re-runs converge on what Qualys holds (qualys-tap#147, #148, #150). It is a breaking change: **every run configuration must declare three new settings before you upgrade.** None of them has a default, and a configuration that lacks any of them is refused when the run starts, naming each missing setting.
+
+- `complete_read_interval_hours`: how many hours may pass before the next run is a complete read rather than a window. An integer of 0 or more; 0 makes every run complete. v0.19 used a fixed 168 (seven days); declare 168 to keep that.
+- `absence_retires`: `true` withdraws the open detections a fully complete read did not return, and a host the read did not return withdraws all its open detections. `false` keeps v0.19's behaviour.
+- `ignored_leaves_open_set`: `true` withdraws a detection Qualys reports ignored or disabled. It reopens when Qualys reports it un-ignored. `false` keeps v0.19's behaviour.
+
+Declaring `168`, `false` and `false` changes nothing about what a run does.
+
+- **What it needs.** compliance_core 0.9.6 or later, for the `withdrawn` finding status and its `withdrawal_reason`. See `pyproject.toml` and the `ci` record.
+- **Consumers.** A withdrawn finding is not remediated. Check that every reader of the finding (VDR, RegScale) understands `withdrawn` before setting either option to `true`.
+- **Migration.** `0003_withdrawal` adds `withdrawn_in_run` and `withdrawal_reason` to the detection and `complete_read_due` to the subscription. It is additive.
+- **Reconcile.** Edge-authority claims retire superseded reference edges only on a Collector an operator armed (`manage.py arm_reconcile`). A run with complete claims on an unarmed Collector warns `RECONCILE_AUTHORITY_OFF`.
+
+## Upgrading to v0.19.1
+
+v0.19.1 records where each finding was found, for VDR's per-host scoring (the stackarmor_vdr path).
 
 - **What it needs.** compliance_core and aws_core releases that define `FOUND_ON_COMPLIANCE_TARGET__compliance_core` and `REPRESENTS_HOST__aws_core`. See `pyproject.toml` and the `ci` record for the exact floors.
 - **Every keyed host becomes a computing_core host.** It no longer depends on the host assets source. Hosts are written with their key fields only, and only where the grid holds none. Host assets still add the software, interfaces and ports.

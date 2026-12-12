@@ -122,6 +122,10 @@ class GridView(Protocol):
         """Every detection the grid holds on these hosts, with what the neutral rules read of it."""
         ...
 
+    def run_starts(self, key: str, run_ids: Iterable[str]) -> dict[str, datetime]:
+        """When each of these runs of the subscription started, where the grid holds it."""
+        ...
+
     def vulnerabilities(self, vuln_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
         """Held shared records by exact id: ``{"scored": bool, "dimensions": {...}}``."""
         ...
@@ -460,11 +464,13 @@ def _neutral(key: str, grid: GridView, result: Result, run_detections: dict[str,
     detections, and created only while one is open; once written it is kept, so it can become resolved.
     """
     held_by_host = grid.host_detections(key, run_detections)
+    starts = grid.run_starts(key, {r["withdrawn_in_run"] for rows in held_by_host.values() for r in rows if r.get("withdrawn_in_run")})
     for host_id in run_detections:
         merged = {(d.qid, d.unique_vuln_id): d for d in run_detections[host_id]}
         for row in held_by_host.get(host_id, []):
             merged.setdefault((row["qid"], row["unique_vuln_id"]), neutral.Detection(
-                row["qid"], row["unique_vuln_id"], row["state"], row.get("severity"), row.get("first_found_datetime"), row.get("package_observations")))
+                row["qid"], row["unique_vuln_id"], row["state"], row.get("severity"), row.get("first_found_datetime"), row.get("package_observations"),
+                withdrawal_reason=row.get("withdrawal_reason"), withdrawn_at=starts.get(row.get("withdrawn_in_run") or "")))
         run_detections[host_id] = list(merged.values())
     # Every QID the merged detections name, held ones included: a held open detection keeps its finding open.
     named = {d.qid for dets in run_detections.values() for d in dets}
@@ -664,7 +670,8 @@ def _absence(key: str, run: Run, grid: GridView, result: Result, fully_complete:
         result.nodes.append(envelope(ref, QualysDetection, f"QID {qid} on host {host_id}", rewritten))
         result.seal_refs.add(ref)
         run_detections.setdefault(host_id, []).append(neutral.Detection(
-            qid, unique, "withdrawn", row.get("severity"), row.get("first_found_datetime"), row.get("package_observations"), ref))
+            qid, unique, "withdrawn", row.get("severity"), row.get("first_found_datetime"), row.get("package_observations"), ref,
+            withdrawal_reason=reason, withdrawn_at=run.started_at))
         if host_id not in host_names:
             stored = names.get(host_id) or {}
             host_names[host_id] = stored.get("dns") or stored.get("ip") or f"host {host_id}"
@@ -853,7 +860,8 @@ def decompose(run: Run, pages: list[DetectionPage], kb_pages: list[KnowledgeBase
                                                     run.run_id if run.ignored_leaves_open_set else None))
                 written = result.nodes[-1]["node"]
                 run_detections.setdefault(host_id, []).append(neutral.Detection(
-                    parts[1], parts[2], written["state"], written.get("severity"), written.get("first_found_datetime"), written["package_observations"], ref))
+                    parts[1], parts[2], written["state"], written.get("severity"), written.get("first_found_datetime"), written["package_observations"], ref,
+                    withdrawal_reason=written.get("withdrawal_reason"), withdrawn_at=run.started_at if written["state"] == "withdrawn" else None))
                 result.edges.append(edge(f"e-on-{ref}", "DETECTED_ON_HOST__qualys", ref, host_ref))
                 result.edges.append(edge_to_key(f"e-qid-{ref}", "ABOUT_QID__qualys", ref, QualysQid.ENTITY_TYPE, {"subscription_key": key, "qid": parts[1]}))
                 qids_named.add(parts[1])

@@ -177,3 +177,52 @@ class TestFindingStatus:
     ])
     def test_open_then_withdrawn_then_resolved(self, states: tuple[str, ...], status: str) -> None:
         assert self._group(*states).status == status
+
+
+class TestFindingReason:
+    @staticmethod
+    def _detection(n: int, state: str, reason: str | None = None, hour: int | None = None) -> neutral.Detection:
+        at = datetime(2026, 12, 11, hour, tzinfo=UTC) if hour is not None else None
+        return neutral.Detection(str(n), str(n), state, None, None, None, withdrawal_reason=reason, withdrawn_at=at)
+
+    @pytest.mark.spec("req-qualys-states-13")
+    @pytest.mark.parametrize(("reason", "finding"), [
+        ("absent from a complete read", "not_returned"),
+        ("host absent from a complete read", "target_not_returned"),
+        ("ignored in Qualys", "ignored_at_source"),
+    ])
+    def test_each_detection_reason_maps_to_the_convention(self, reason: str, finding: str) -> None:
+        assert neutral.Group("1001", "CVE-1", [self._detection(1, "withdrawn", reason, 18)]).withdrawal_reason == finding
+
+    @pytest.mark.spec("req-qualys-states-13")
+    def test_the_detection_withdrawn_first_gives_the_reason(self) -> None:
+        # QID 1 sorts first by key but was withdrawn later; the earlier withdrawal wins, and an unknown time sorts last.
+        dets = [self._detection(1, "withdrawn", "ignored in Qualys", 20), self._detection(2, "withdrawn", "absent from a complete read", 18),
+                self._detection(0, "withdrawn", "host absent from a complete read")]
+        assert neutral.Group("1001", "CVE-1", dets).withdrawal_reason == "not_returned"
+
+    @pytest.mark.parametrize("states", [("open", "withdrawn"), ("resolved",)])
+    def test_an_open_or_resolved_finding_has_none(self, states: tuple[str, ...]) -> None:
+        dets = [self._detection(n, s, "ignored in Qualys" if s == "withdrawn" else None, 18) for n, s in enumerate(states)]
+        assert neutral.Group("1001", "CVE-1", dets).withdrawal_reason is None
+
+
+@pytest.mark.django_db
+class TestFindingReasonOnTheGrid:
+    @staticmethod
+    def _reason(cve: str) -> str | None:
+        return get_model_class(neutral.FINDING_TYPE).objects.get(**neutral.finding_key(KEY, "1001", cve)).withdrawal_reason
+
+    @pytest.mark.spec("req-qualys-states-13")
+    def test_the_reason_is_written_kept_and_cleared(self) -> None:
+        _load(_body(), 18)
+        assert self._reason("CVE-2") is None
+        _load(_body(), 19, ignored=True)
+        assert (_finding("CVE-2"), self._reason("CVE-2")) == ("withdrawn", "ignored_at_source")
+        # The host leaves on a later complete read: CVE-2's finding keeps the reason it was withdrawn for, and
+        # CVE-1's, withdrawn now, takes the host's.
+        _load((FIXTURES / "hld-documented.xml").read_bytes(), 20, absence=True, ignored=True)
+        assert (self._reason("CVE-2"), self._reason("CVE-1")) == ("ignored_at_source", "target_not_returned")
+        unignored = _body().replace(b"<IS_IGNORED>1</IS_IGNORED>", b"<IS_IGNORED>0</IS_IGNORED>")
+        _load(unignored, 21, absence=True, ignored=True)
+        assert (_finding("CVE-2"), self._reason("CVE-2")) == ("open", None)

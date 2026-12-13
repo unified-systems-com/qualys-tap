@@ -505,16 +505,20 @@ def _neutral(key: str, grid: GridView, result: Result, run_detections: dict[str,
     # that names exactly that one CVE: a QID naming several scores the advisory, not each CVE, and its score stays on the
     # QID (George, Q47b; qualys-tap#146). Where several such QIDs name one CVE, the lowest-numbered with a score gives
     # it, so the result never depends on read order.
-    in_scope = {cve for qid in cves_by_qid if qid in vulns for cve in cves_by_qid[qid]} | {g.cve for g in groups}
+    # Every QID the knowledge base returned, named by a detection or not: its claim says its CVE list is whole, so
+    # its edges are written whole too, or the claim would retire the edges a held QID still has (X7).
+    returned_cves = {qid: neutral.cve_ids(vulns[qid].get("cve_list")) for qid in vulns}
+    named_cves = {**cves_by_qid, **returned_cves}
+    in_scope = {cve for cves in returned_cves.values() for cve in cves} | {g.cve for g in groups}
     scores: dict[str, dict[str, Any]] = {cve: {} for cve in in_scope if neutral.usable_vuln_id(cve)}
-    for qid in sorted(cves_by_qid, key=int):
-        if len(cves_by_qid[qid]) != 1:
-            if cves_by_qid[qid]:
+    for qid in sorted(named_cves, key=int):
+        if len(named_cves[qid]) != 1:
+            if named_cves[qid]:
                 result.count("qids_not_scored_multi_cve")
             continue
-        (cve,) = cves_by_qid[qid]
+        (cve,) = named_cves[qid]
         if cve in scores and not scores[cve]:
-            scores[cve] = neutral.cvss_of(records[qid])
+            scores[cve] = neutral.cvss_of(vulns[qid] if qid in vulns else records[qid])
     held = grid.vulnerabilities(scores)
     defaults = grid.default_dimensions(neutral.VULNERABILITY_TYPE)
     for cve in sorted(scores):
@@ -526,8 +530,8 @@ def _neutral(key: str, grid: GridView, result: Result, run_detections: dict[str,
             # this read and the import is replaced; tap has no write that yields to a held value.
             result.nodes.append(neutral.vulnerability_node(f"v:{cve}", cve, held[cve]["dimensions"], scores[cve]))
             result.count("vulnerabilities_scored")
-    for qid in sorted(q for q in cves_by_qid if q in vulns):
-        for cve in cves_by_qid[qid]:
+    for qid in sorted(returned_cves, key=int):
+        for cve in returned_cves[qid]:
             if neutral.usable_vuln_id(cve):
                 result.edges.append(edge_to_key(f"e-cve-{qid}-{cve}", neutral.ABOUT_VULNERABILITY, f"q{qid}", neutral.VULNERABILITY_TYPE, {"vuln_id": cve}))
 
@@ -608,6 +612,29 @@ def _neutral(key: str, grid: GridView, result: Result, run_detections: dict[str,
         result.count(f"neutral_findings_{grp.status}")
 #: The reference edges a Qualys host sends from itself; qualys is their only writer (qualys-tap#149).
 _HOST_REFERENCES = (shared_host.TRACKS_HOST, "TRACKS_EC2_INSTANCE__qualys")
+
+
+def _keep_ignored_since(key: str, grid: GridView, result: Result, run_detections: dict[str, list[neutral.Detection]]) -> None:
+    """A detection read ignored again keeps the run that first withdrew it, so a re-read changes nothing (X7).
+
+    Without this every run would stamp its own id on a detection still ignored, and the finding's ``withdrawn_at``
+    would move to the latest run instead of saying when the operator's decision first took effect.
+    """
+    ignored = {(host_id, d.qid, d.unique_vuln_id): d for host_id, dets in run_detections.items() for d in dets
+               if d.ref is not None and d.withdrawal_reason == IGNORED_IN_QUALYS}
+    if not ignored:
+        return
+    held = grid.host_detections(key, {host_id for host_id, _, _ in ignored})
+    since = {(host_id, row["qid"], row["unique_vuln_id"]): row["withdrawn_in_run"] for host_id, rows in held.items() for row in rows
+             if row.get("state") == "withdrawn" and row.get("withdrawal_reason") == IGNORED_IN_QUALYS and row.get("withdrawn_in_run")}
+    if not since:
+        return
+    starts = grid.run_starts(key, set(since.values()))
+    written = {n["entity"]["ref"]: n["node"] for n in result.nodes if n["entity"]["entity_type"] == QualysDetection.ENTITY_TYPE}
+    for parts, detection in ignored.items():
+        if parts in since:
+            written[detection.ref]["withdrawn_in_run"] = since[parts]
+            detection.withdrawn_at = starts.get(since[parts])
 
 
 def _reference_claims(key: str, result: Result, returned: set[str]) -> None:
@@ -875,6 +902,8 @@ def decompose(run: Run, pages: list[DetectionPage], kb_pages: list[KnowledgeBase
     # A complete read with no read time cannot say when the data was read, so it records no complete read and
     # withdraws nothing; a live run sets read_at to its own start, a file run to Qualys's response time.
     fully_complete = read_kind == COMPLETE and not result.partly_read_pages and run.read_at is not None and run.walk_complete is not False
+    if run.ignored_leaves_open_set:
+        _keep_ignored_since(key, grid, result, run_detections)
     if run.absence_retires:
         _absence(key, run, grid, result, fully_complete, seen_hosts, seen_detections, run_detections, host_names, sub_node)
     _inventory(key, run, grid, result, seen_hosts)

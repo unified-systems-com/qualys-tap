@@ -206,6 +206,22 @@ class TestFindingReason:
         dets = [self._detection(n, s, "ignored in Qualys" if s == "withdrawn" else None, 18) for n, s in enumerate(states)]
         assert neutral.Group("1001", "CVE-1", dets).withdrawal_reason is None
 
+    @pytest.mark.spec("req-qualys-states-14")
+    def test_the_detection_withdrawn_first_gives_the_time(self) -> None:
+        dets = [self._detection(1, "withdrawn", "ignored in Qualys", 20), self._detection(2, "withdrawn", "absent from a complete read", 18),
+                self._detection(0, "withdrawn", "host absent from a complete read")]
+        assert neutral.Group("1001", "CVE-1", dets).withdrawn_at == "2026-12-11T18:00:00+00:00"
+
+    @pytest.mark.spec("req-qualys-states-14")
+    def test_an_unknown_withdrawing_run_gives_no_time(self) -> None:
+        assert neutral.Group("1001", "CVE-1", [self._detection(1, "withdrawn", "ignored in Qualys")]).withdrawn_at is None
+
+    @pytest.mark.spec("req-qualys-states-14")
+    @pytest.mark.parametrize("states", [("open", "withdrawn"), ("resolved",)])
+    def test_an_open_or_resolved_finding_has_no_time(self, states: tuple[str, ...]) -> None:
+        dets = [self._detection(n, s, "ignored in Qualys" if s == "withdrawn" else None, 18) for n, s in enumerate(states)]
+        assert neutral.Group("1001", "CVE-1", dets).withdrawn_at is None
+
 
 @pytest.mark.django_db
 class TestFindingReasonOnTheGrid:
@@ -213,16 +229,23 @@ class TestFindingReasonOnTheGrid:
     def _reason(cve: str) -> str | None:
         return get_model_class(neutral.FINDING_TYPE).objects.get(**neutral.finding_key(KEY, "1001", cve)).withdrawal_reason
 
+    @staticmethod
+    def _at(cve: str) -> datetime | None:
+        return get_model_class(neutral.FINDING_TYPE).objects.get(**neutral.finding_key(KEY, "1001", cve)).withdrawn_at
+
     @pytest.mark.spec("req-qualys-states-13")
+    @pytest.mark.spec("req-qualys-states-14")
     def test_the_reason_is_written_kept_and_cleared(self) -> None:
         _load(_body(), 18)
         assert self._reason("CVE-2") is None
         _load(_body(), 19, ignored=True)
         assert (_finding("CVE-2"), self._reason("CVE-2")) == ("withdrawn", "ignored_at_source")
+        assert self._at("CVE-2") == datetime(2026, 12, 11, 19, tzinfo=UTC)
         # The host leaves on a later complete read: CVE-2's finding keeps the reason it was withdrawn for, and
         # CVE-1's, withdrawn now, takes the host's.
         _load((FIXTURES / "hld-documented.xml").read_bytes(), 20, absence=True, ignored=True)
         assert (self._reason("CVE-2"), self._reason("CVE-1")) == ("ignored_at_source", "target_not_returned")
+        assert (self._at("CVE-2"), self._at("CVE-1")) == (datetime(2026, 12, 11, 19, tzinfo=UTC), datetime(2026, 12, 11, 20, tzinfo=UTC))
         unignored = _body().replace(b"<IS_IGNORED>1</IS_IGNORED>", b"<IS_IGNORED>0</IS_IGNORED>")
         _load(unignored, 21, absence=True, ignored=True)
-        assert (_finding("CVE-2"), self._reason("CVE-2")) == ("open", None)
+        assert (_finding("CVE-2"), self._reason("CVE-2"), self._at("CVE-2")) == ("open", None, None)

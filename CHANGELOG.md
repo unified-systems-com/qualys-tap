@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.21.0](https://github.com/unified-systems-com/qualys-tap/compare/v0.20.0...v0.21.0) (2026-12-13)
+
+
+### ⚠ BREAKING CHANGES
+
+* key every package by its distribution (computing_core Q95)
+
+### Features
+
+* key every package by its distribution (computing_core Q95) ([3297976](https://github.com/unified-systems-com/qualys-tap/commit/3297976e86727cd7ae4ec53728dcc440d0ed53d9))
+
+
+### Bug Fixes
+
+* floor computing-core-tap at 0.16.0 (Q99) ([9920757](https://github.com/unified-systems-com/qualys-tap/commit/9920757e7fda0b25204796c5e1a8e1ba6289971a))
+* pin aws_core v0.11.0 in the ci record ([ea96449](https://github.com/unified-systems-com/qualys-tap/commit/ea96449329086b3db232dd07ed4265277b508887))
+
 ## [0.20.0](https://github.com/unified-systems-com/qualys-tap/compare/v0.19.4...v0.20.0) (2026-12-13)
 
 

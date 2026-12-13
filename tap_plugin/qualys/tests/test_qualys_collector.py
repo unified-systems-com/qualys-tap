@@ -107,8 +107,9 @@ def no_sockets(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def secrets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    def write(scope: dict[str, list[int]] | None = None) -> None:
-        data: dict[str, Any] = {"api_host": HOST, "subscription": "acme-prod", "username": "acme_ro", "password": PASSWORD}
+    def write(scope: dict[str, list[int]] | None = None, interval_hours: int = 168) -> None:
+        data: dict[str, Any] = {"api_host": HOST, "subscription": "acme-prod", "username": "acme_ro", "password": PASSWORD,
+                                "complete_read_interval_hours": interval_hours}
         if scope:
             data["scope"] = scope
         runconfig.install(monkeypatch, data)
@@ -243,13 +244,22 @@ class TestSecondRun:
     def test_a_week_after_the_last_complete_read_it_is_complete_again(self) -> None:
         now = datetime(2026, 11, 30, tzinfo=UTC)
         held = {"watermark": "2026-11-29T00:00:00+00:00", "last_complete_read_at": "2026-11-22T23:00:00+00:00", "standing_scope": {}}
-        assert live.plan(held, {}, now).read_kind == COMPLETE
+        assert live.plan(held, {}, now, timedelta(days=7)).read_kind == COMPLETE
         held["last_complete_read_at"] = "2026-11-24T00:00:00+00:00"
-        assert live.plan(held, {}, now).read_kind == WINDOW
+        assert live.plan(held, {}, now, timedelta(days=7)).read_kind == WINDOW
 
     def test_a_changed_scope_is_complete_again(self) -> None:
         held = {"watermark": "2026-11-29T00:00:00+00:00", "last_complete_read_at": "2026-11-29T00:00:00+00:00", "standing_scope": {"tag_ids": [1]}}
-        assert live.plan(held, {"tag_ids": [2]}, datetime(2026, 11, 30, tzinfo=UTC)).read_kind == COMPLETE
+        assert live.plan(held, {"tag_ids": [2]}, datetime(2026, 11, 30, tzinfo=UTC), timedelta(days=7)).read_kind == COMPLETE
+
+    @pytest.mark.parametrize(("hours", "second"), [(0, COMPLETE), (168, WINDOW)])
+    def test_the_configured_interval_decides_the_second_run(self, secrets, monkeypatch: pytest.MonkeyPatch, hours: int, second: str) -> None:
+        # Two runs a moment apart: 0 makes every run complete; 168 reads only what changed (Q48e; qualys-tap#148).
+        secrets(interval_hours=hours)
+        _collector(monkeypatch, Router()).run()
+        _collector(monkeypatch, Router()).run()
+        kinds = list(QualysScanRun.objects.filter(subscription_key=KEY).order_by("started_at").values_list("read_kind", flat=True))
+        assert kinds == [COMPLETE, second]
 
 
 @pytest.mark.django_db
@@ -687,7 +697,7 @@ def test_the_declaration_is_what_registration_accepts() -> None:
     from tap_cares.run_configuration import check_declaration
 
     declaration = check_declaration(QualysCollector)
-    assert declaration.configurable and declaration.schema_version == 4
+    assert declaration.configurable and declaration.schema_version == 5
     assert declaration.overlap_within_configuration is False and declaration.overlap_across_configurations is True
     assert set(declaration.secret_kinds) == {"qualys_api_credential"}
 
@@ -810,7 +820,7 @@ class TestEmptyBodyIsMissingEvidence:
         _collector(monkeypatch, Router()).run()
         hosts = set(QualysHost.objects.filter(subscription_key=KEY, state="current").values_list("host_id", flat=True))
         watermark = QualysSubscription.objects.get(subscription_key=KEY).watermark
-        monkeypatch.setattr(live, "COMPLETE_INTERVAL", timedelta(0))  # a complete read: the one that may withdraw
+        secrets(interval_hours=0)  # a complete read: the one that may withdraw
         _collector(monkeypatch, Router(page1=(200, b"", {}))).run()
         assert hosts and set(QualysHost.objects.filter(subscription_key=KEY, state="current").values_list("host_id", flat=True)) == hosts
         assert QualysSubscription.objects.get(subscription_key=KEY).watermark == watermark

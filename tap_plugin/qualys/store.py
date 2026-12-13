@@ -23,6 +23,7 @@ from tap_grid.dimension_names import view
 _HOST_PAYLOAD = [f.name for f in QualysHost._meta.concrete_fields if f.name in QualysHost.FIELD_CRUD_SCHEMA]
 _TAG_PAYLOAD = [f.name for f in QualysTag._meta.concrete_fields if f.name in QualysTag.FIELD_CRUD_SCHEMA]
 _SUB_PAYLOAD = [f.name for f in QualysSubscription._meta.concrete_fields if f.name in QualysSubscription.FIELD_CRUD_SCHEMA]
+_DETECTION_PAYLOAD = [f.name for f in QualysDetection._meta.concrete_fields if f.name in QualysDetection.FIELD_CRUD_SCHEMA]
 
 
 def _payload(row: Any, names: list[str]) -> dict[str, Any]:
@@ -43,6 +44,15 @@ class GridStore:
     def current_hosts(self, key: str) -> dict[str, dict[str, Any]]:
         rows = QualysHost.objects.filter(subscription_key=key).exclude(state="withdrawn")
         return {row.host_id: _payload(row, _HOST_PAYLOAD) for row in rows}
+
+    def host_records(self, key: str, host_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
+        """The held hosts by id, whatever their state."""
+        rows = QualysHost.objects.filter(subscription_key=key, host_id__in=list(host_ids))
+        return {row.host_id: _payload(row, _HOST_PAYLOAD) for row in rows}
+
+    def open_detections(self, key: str) -> list[dict[str, Any]]:
+        """Every detection the grid holds open for the subscription, as a full payload (qualys-tap#147)."""
+        return [_payload(row, _DETECTION_PAYLOAD) for row in QualysDetection.objects.filter(subscription_key=key, state="open")]
 
     def current_tags(self, key: str) -> dict[str, dict[str, Any]]:
         rows = QualysTag.objects.filter(subscription_key=key).exclude(state="withdrawn")
@@ -66,10 +76,18 @@ class GridStore:
         if not host_ids:
             return {}
         out: dict[str, list[dict[str, Any]]] = {}
-        fields = ("host_id", "qid", "unique_vuln_id", "state", "severity", "first_found_datetime", "package_observations")
+        fields = ("host_id", "qid", "unique_vuln_id", "state", "severity", "first_found_datetime", "package_observations",
+                  "withdrawal_reason", "withdrawn_in_run")
         for row in QualysDetection.objects.filter(subscription_key=key, host_id__in=host_ids).values(*fields):
             out.setdefault(row["host_id"], []).append(row)
         return out
+
+    def run_starts(self, key: str, run_ids: Iterable[str]) -> dict[str, Any]:
+        ids = list(run_ids)
+        if not ids:
+            return {}
+        rows = QualysScanRun.objects.filter(subscription_key=key, run_id__in=ids, started_at__isnull=False)
+        return dict(rows.values_list("run_id", "started_at"))
 
     def vulnerabilities(self, vuln_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
         """Held shared records by exact id; no alias is resolved and no case folded."""

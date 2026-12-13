@@ -10,7 +10,10 @@
     "sources",
     "integrations",
     "networks",
-    "account"
+    "account",
+    "complete_read_interval_hours",
+    "absence_retires",
+    "ignored_leaves_open_set"
   ],
   "properties": {
     "scope": {
@@ -244,6 +247,19 @@
           ]
         }
       }
+    },
+    "complete_read_interval_hours": {
+      "description": "How many hours after the last complete read the next run reads the whole standing scope again, so absence can be judged (req-qualys-detection-read; George, Q48e, qualys-tap#148). Runs in between read only what changed since the watermark. 0 makes every run a complete read. Required, with no default: how often to pay for a complete read is the operator's choice. A first run, or a run whose standing scope changed, is planned complete whatever this says.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "absence_retires": {
+      "description": "Whether Qualys is canonical for this subscription's open set (George, Q48; qualys-tap#147). true: after a fully complete read of the standing scope, an open detection the read did not return, on a host it did return, is withdrawn with the reason 'absent from a complete read', and an open detection on a host the read did not return is withdrawn with 'host absent from a complete read'; each records the run that withdrew it, and its neutral findings leave the open set as withdrawn, never resolved. Nothing is deleted, and a host or detection that returns is the same one, open again. false: absence changes no detection, as before this setting existed (req-qualys-states-3). Required, with no default.",
+      "type": "boolean"
+    },
+    "ignored_leaves_open_set": {
+      "description": "Whether a detection Qualys reports with IS_IGNORED or IS_DISABLED set to 1 leaves the open set (George, Q47c, Q50; qualys-tap#150). true: it is withdrawn with the reason 'ignored in Qualys', honouring the operator's decision in Qualys, and its neutral findings leave the open set as withdrawn unless another open detection keeps them open; a detection un-ignored later is open again. A detection Qualys reports Fixed is resolved either way. false: both flags are stored and not acted on. Required, with no default.",
+      "type": "boolean"
     }
   }
 }

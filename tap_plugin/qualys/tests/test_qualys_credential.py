@@ -5,6 +5,7 @@ Test passwords are assembled at run time so no credential-shaped literal sits in
 """
 
 import json
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -148,6 +149,9 @@ def _settings(**overrides: Any) -> dict[str, Any]:
         "integrations": {"aws": False, "aws_network_owner": "unknown"},
         "networks": {"mode": "none"},
         "account": {"source": "gateway_token"},
+        "complete_read_interval_hours": 168,
+        "absence_retires": False,
+        "ignored_leaves_open_set": False,
     }
     settings.update(overrides)
     return {k: v for k, v in settings.items() if v is not None}
@@ -171,6 +175,45 @@ class TestSettings:
         with pytest.raises(ValueError, match="instance_name"):
             cred.settings_3_to_4({**_settings(), "subscription": "acme-prod"})
         assert cred.settings_3_to_4(_settings()) == _settings()
+
+    @pytest.mark.parametrize("dropped", [("complete_read_interval_hours",), ("absence_retires",), ("ignored_leaves_open_set",),
+                                         ("complete_read_interval_hours", "absence_retires", "ignored_leaves_open_set")])
+    def test_version_4_settings_are_refused_naming_each_missing_setting(self, dropped: tuple[str, ...]) -> None:
+        # The step to version 5 refuses rather than fill in seven days or an answer on absence or ignore flags
+        # (George, Q48e, Q48, Q50; qualys-tap#147, #148, #150).
+        v4 = {k: v for k, v in _settings().items() if k not in dropped}
+        with pytest.raises(ValueError) as refused:
+            cred.settings_4_to_5(v4)
+        assert all(name in str(refused.value) for name in dropped)
+        assert cred.settings_4_to_5(_settings()) == _settings()
+
+    @pytest.mark.parametrize("name", ["absence_retires", "ignored_leaves_open_set"])
+    def test_the_opt_ins_are_required_booleans(self, name: str) -> None:
+        assert getattr(cred.subscription_from_settings(_settings(**{name: True}), "acme-prod"), name) is True
+        for bad in ("true", 1):
+            with pytest.raises(cred.SettingsError, match=name):
+                cred.subscription_from_settings(_settings(**{name: bad}), "acme-prod")
+        with pytest.raises(cred.SettingsError, match="required"):
+            cred.subscription_from_settings({k: v for k, v in _settings().items() if k != name}, "acme-prod")
+
+    @pytest.mark.parametrize(("hours", "interval"), [(0, timedelta(0)), (24, timedelta(days=1)), (100000, timedelta(hours=100000))])
+    def test_the_interval_is_whole_hours_from_zero_with_no_ceiling(self, hours: int, interval: timedelta) -> None:
+        assert cred.subscription_from_settings(_settings(complete_read_interval_hours=hours), "acme-prod").complete_read_interval == interval
+
+    @pytest.mark.parametrize("bad", [-1, "24", 1.5, 24.0])
+    def test_an_interval_that_is_not_whole_non_negative_hours_is_refused(self, bad: Any) -> None:
+        with pytest.raises(cred.SettingsError, match="complete_read_interval_hours"):
+            cred.subscription_from_settings(_settings(complete_read_interval_hours=bad), "acme-prod")
+
+    def test_an_interval_past_what_a_duration_holds_is_refused_as_a_setting(self) -> None:
+        # No ceiling is set (Q91), so a valid integer can still overflow timedelta: a settings refusal, not a crash.
+        with pytest.raises(cred.SettingsError, match="complete_read_interval_hours"):
+            cred.subscription_from_settings(_settings(complete_read_interval_hours=10**20), "acme-prod")
+
+    def test_the_interval_is_required(self) -> None:
+        settings = {k: v for k, v in _settings().items() if k != "complete_read_interval_hours"}
+        with pytest.raises(cred.SettingsError, match="required"):
+            cred.subscription_from_settings(settings, "acme-prod")
 
     @pytest.mark.parametrize(("scope", "standing"), [({"by": "tags", "tag_ids": [9, 3], "exclude_tag_ids": [], "max_days_since_last_vm_scan": None}, {"tag_ids": [3, 9]}), ({"by": "asset_groups", "asset_group_ids": [4], "max_days_since_last_vm_scan": None}, {"asset_group_ids": [4]})])
     def test_scope(self, scope: dict[str, Any], standing: dict[str, list[int]]) -> None:

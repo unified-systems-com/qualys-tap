@@ -41,12 +41,25 @@ class FakeGrid:
     vulns: dict[str, dict[str, Any]] = {}
     packages: set[tuple[str, str, str]] = set()
     findings: set[str] = set()
+    # The absence reads (qualys-tap#147): hosts the grid holds withdrawn, and every detection it holds open.
+    withdrawn_host_rows: dict[str, dict[str, Any]] = {}
+    open_detection_rows: list[dict[str, Any]] = []
+    run_start_rows: dict[str, Any] = {}
+
+    def host_records(self, key: str, host_ids) -> dict[str, dict[str, Any]]:
+        return {h: r for h, r in {**self.withdrawn_host_rows, **self.hosts}.items() if h in set(host_ids)}
+
+    def open_detections(self, key: str) -> list[dict[str, Any]]:
+        return list(self.open_detection_rows)
 
     def qid_records(self, key: str, qids) -> dict[str, dict[str, Any]]:
         return {q: r for q, r in self.qid_rows.items() if q in set(qids)}
 
     def host_detections(self, key: str, host_ids) -> dict[str, list[dict[str, Any]]]:
         return {h: r for h, r in self.detection_rows.items() if h in set(host_ids)}
+
+    def run_starts(self, key: str, run_ids) -> dict[str, Any]:
+        return {r: at for r, at in self.run_start_rows.items() if r in set(run_ids)}
 
     def vulnerabilities(self, vuln_ids) -> dict[str, dict[str, Any]]:
         return {v: r for v, r in self.vulns.items() if v in set(vuln_ids)}

@@ -13,8 +13,10 @@ import hashlib
 import json
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
+from tap_plugin.qualys.models.detection import WITHDRAWAL_REASONS
 from tap_plugin.qualys.parsers.package_table import package_version, without_arch
 
 # LOAD-BEARING (req-qualys-neutral-8): the neutral finding's ``source``, and half of its natural key with
@@ -121,6 +123,11 @@ def package_ref(key: tuple[str, str, str]) -> dict[str, Any]:
     return {"entity_type": PACKAGE_TYPE, "key": {"ecosystem": key[0], "name": key[1], "version": key[2]}}
 
 
+#: A detection's withdrawal reason in compliance_core's convention for the finding's ``withdrawal_reason``
+#: (req-compliance-core-finding-status; req-qualys-states-13).
+FINDING_WITHDRAWAL_REASON = dict(zip(WITHDRAWAL_REASONS, ("not_returned", "target_not_returned", "ignored_at_source"), strict=True))
+
+
 @dataclass
 class Detection:
     """What the neutral rules need of one detection, from this run or as the grid holds it."""
@@ -132,6 +139,8 @@ class Detection:
     first_found_datetime: str | None
     package_observations: list[dict[str, Any]] | None
     ref: str | None = None  # the batch ref when this run wrote it; None for a held detection not read this run
+    withdrawal_reason: str | None = None  # one of WITHDRAWAL_REASONS while withdrawn
+    withdrawn_at: datetime | None = None  # the start of the run that withdrew it; None when unknown
 
 
 @dataclass
@@ -145,6 +154,46 @@ class Group:
     @property
     def open(self) -> bool:
         return any(d.state == "open" for d in self.detections)
+
+    @property
+    def status(self) -> str:
+        """open while any detection is; else withdrawn while any left without a fix (qualys-tap#147, #150); else resolved.
+
+        A withdrawn detection beside a fixed one never makes the finding read as remediated: Qualys stopped reporting
+        part of it, or the operator set it aside, and that is not a fix.
+        """
+        if self.open:
+            return "open"
+        return "withdrawn" if any(d.state == "withdrawn" for d in self.detections) else "resolved"
+
+    def _first_withdrawn(self) -> Detection | None:
+        """The detection withdrawn first, which gives a withdrawn finding its reason and time; None unless withdrawn.
+
+        First withdrawn wins (atc2, 2026-12-11): ordered by the start of the run that withdrew it, then QID and unique
+        id, so what a finding was given when it was withdrawn stays on every later run. A detection whose withdrawing
+        run is not known sorts last.
+        """
+        if self.status != "withdrawn":
+            return None
+        return min(
+            (d for d in self.detections if d.state == "withdrawn"),
+            key=lambda d: (d.withdrawn_at is None, d.withdrawn_at or datetime.min, int(d.qid) if d.qid.isdigit() else 0, d.qid, d.unique_vuln_id),
+        )
+
+    @property
+    def withdrawal_reason(self) -> str | None:
+        """Why a withdrawn finding left the open set, in compliance_core's convention; None unless withdrawn."""
+        first = self._first_withdrawn()
+        return FINDING_WITHDRAWAL_REASON.get(first.withdrawal_reason or "") if first else None
+
+    @property
+    def withdrawn_at(self) -> str | None:
+        """When a withdrawn finding was withdrawn, as an ISO date-time; None unless withdrawn, or when not known.
+
+        The start of the run that withdrew the detection withdrawn first (George, Q56 option i; atc2 2026-12-12).
+        """
+        first = self._first_withdrawn()
+        return first.withdrawn_at.isoformat() if first and first.withdrawn_at else None
 
     @property
     def read_this_run(self) -> bool:
@@ -208,7 +257,10 @@ def finding_node(ref: str, subscription_key: str, host_name: str, grp: Group, di
         **finding_key(subscription_key, grp.host_id, grp.cve),
         "name": name,
         "summary": (f"Qualys severity {severity}" if severity is not None else "")[:_MAX_SUMMARY],
-        "status": "open" if grp.open else "resolved",
+        "status": grp.status,
+        # Always sent: null clears a reason and its time when the finding reopens or is resolved.
+        "withdrawal_reason": grp.withdrawal_reason,
+        "withdrawn_at": grp.withdrawn_at,
         # Left out where Qualys gave no first-found time, so a stored value is kept.
         **({"first_detected_at": first_detected_at} if first_detected_at else {}),
     }

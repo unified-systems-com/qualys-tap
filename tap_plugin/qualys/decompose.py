@@ -31,7 +31,7 @@ from urllib.parse import parse_qs, urlsplit
 from django.db import models as dj_models
 from tap_plugin.qualys import aws_mint, neutral, parsers, shared_host
 from tap_plugin.qualys.identity import subscription_key as derive_subscription_key
-from tap_plugin.qualys.models.detection import QualysDetection
+from tap_plugin.qualys.models.detection import WITHDRAWAL_REASONS, QualysDetection
 from tap_plugin.qualys.models.host import QualysHost
 from tap_plugin.qualys.models.qid import QualysQid
 from tap_plugin.qualys.models.scan_run import QualysScanRun
@@ -39,6 +39,9 @@ from tap_plugin.qualys.models.subscription import QualysSubscription
 from tap_plugin.qualys.models.tag import QualysTag
 from tap_plugin.qualys.parse import DetectionPage, KnowledgeBasePage
 from tap_plugin.qualys.read_kind import COMPLETE, NARROWER, WINDOW
+
+#: The three reasons a detection is withdrawn (models.detection.WITHDRAWAL_REASONS).
+ABSENT, HOST_ABSENT, IGNORED_IN_QUALYS = WITHDRAWAL_REASONS
 
 
 def _first_host_id(page: DetectionPage) -> int | None:
@@ -102,12 +105,24 @@ class GridView(Protocol):
         """Every tag of the subscription not withdrawn, by tag id, with its stored fields."""
         ...
 
+    def host_records(self, key: str, host_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
+        """The held hosts by id, whatever their state, each as the grid holds it."""
+        ...
+
+    def open_detections(self, key: str) -> list[dict[str, Any]]:
+        """Every detection the grid holds open for the subscription, each as the grid holds it."""
+        ...
+
     def qid_records(self, key: str, qids: Iterable[str]) -> dict[str, dict[str, Any]]:
         """The held QIDs' ``cve_list``, ``cvss_v2``, ``cvss_v3`` and ``kb_returned``, for QIDs the knowledge base did not return this run."""
         ...
 
     def host_detections(self, key: str, host_ids: Iterable[str]) -> dict[str, list[dict[str, Any]]]:
         """Every detection the grid holds on these hosts, with what the neutral rules read of it."""
+        ...
+
+    def run_starts(self, key: str, run_ids: Iterable[str]) -> dict[str, datetime]:
+        """When each of these runs of the subscription started, where the grid holds it."""
         ...
 
     def vulnerabilities(self, vuln_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
@@ -187,6 +202,10 @@ class Run:
     networks: dict[str, Any] | None = None
     #: The sources the envelope switched off (req-qualys-sources), each listed on the run as not read.
     switched_off: list[str] = field(default_factory=list)
+    #: The run configuration's absence_retires (Q48; qualys-tap#147); a file load never retires by absence.
+    absence_retires: bool = False
+    #: The run configuration's ignored_leaves_open_set (Q47c, Q50; qualys-tap#150).
+    ignored_leaves_open_set: bool = False
 
 
 @dataclass
@@ -211,6 +230,10 @@ class Result:
     #: Each host that differs from where the subscription was last reached, as ``{field, was, now}``; empty when
     #: none did. Any entry resolves nothing by absence for the run (owner rulings IR4, ID3, ID5).
     identity_drift: list[dict[str, str]] = field(default_factory=list)
+    #: Refs of the nodes only the seal may write: detections an absence withdrew and the findings that changed with
+    #: them (qualys-tap#147). The seal is the one batch that withdraws anything, so a run whose write stops short
+    #: withdraws nothing by absence.
+    seal_refs: set[str] = field(default_factory=set)
 
     def count(self, name: str, n: int = 1) -> None:
         self.counters[name] = self.counters.get(name, 0) + n
@@ -371,7 +394,7 @@ def _host_node(ref: str, key: str, record: dict[str, Any], result: Result) -> di
     return envelope(ref, QualysHost, fields.get("dns") or fields.get("ip") or f"host {record['host_id']}", fields)
 
 
-def _detection_node(ref: str, key: str, host_id: str, os_name: Any, record: dict[str, Any], result: Result) -> dict[str, Any]:
+def _detection_node(ref: str, key: str, host_id: str, os_name: Any, record: dict[str, Any], result: Result, ignore_run: str | None = None) -> dict[str, Any]:
     where = f"detection {host_id}/{record['qid']}/{record['unique_vuln_id']}"
     fields = {"subscription_key": key, "host_id": host_id, "qid": record["qid"], "unique_vuln_id": record["unique_vuln_id"]}
     fields.update(_carry(QualysDetection, record, _DETECTION_FIELDS, result, where))
@@ -379,6 +402,15 @@ def _detection_node(ref: str, key: str, host_id: str, os_name: Any, record: dict
     fixed = record.get("status") == "Fixed"
     fields["state"] = "resolved" if fixed else "open"
     fields["resolution_source"] = "qualys_fixed" if fixed else None
+    fields["withdrawn_in_run"] = None
+    fields["withdrawal_reason"] = None
+    # The operator's decision in Qualys, honoured where the run configuration opts in (ignore_run is the run's id then;
+    # George, Q47c, Q50). A fix is still a fix; a detection no longer flagged is open again when next read.
+    if ignore_run is not None and not fixed and "1" in (record.get("is_ignored"), record.get("is_disabled")):
+        fields["state"] = "withdrawn"
+        fields["withdrawn_in_run"] = ignore_run
+        fields["withdrawal_reason"] = IGNORED_IN_QUALYS
+        result.count("detections_withdrawn_ignored")
     # Exactly one parse state per detection (req-qualys-parsers-1); the result text itself is stored unchanged.
     parsed = parsers.parse({"qid": record["qid"], "results": record.get("results"), "os": os_name})
     fields["parse_state"] = parsed.state
@@ -431,11 +463,13 @@ def _neutral(key: str, grid: GridView, result: Result, run_detections: dict[str,
     detections, and created only while one is open; once written it is kept, so it can become resolved.
     """
     held_by_host = grid.host_detections(key, run_detections)
+    starts = grid.run_starts(key, {r["withdrawn_in_run"] for rows in held_by_host.values() for r in rows if r.get("withdrawn_in_run")})
     for host_id in run_detections:
         merged = {(d.qid, d.unique_vuln_id): d for d in run_detections[host_id]}
         for row in held_by_host.get(host_id, []):
             merged.setdefault((row["qid"], row["unique_vuln_id"]), neutral.Detection(
-                row["qid"], row["unique_vuln_id"], row["state"], row.get("severity"), row.get("first_found_datetime"), row.get("package_observations")))
+                row["qid"], row["unique_vuln_id"], row["state"], row.get("severity"), row.get("first_found_datetime"), row.get("package_observations"),
+                withdrawal_reason=row.get("withdrawal_reason"), withdrawn_at=starts.get(row.get("withdrawn_in_run") or "")))
         run_detections[host_id] = list(merged.values())
     # Every QID the merged detections name, held ones included: a held open detection keeps its finding open.
     named = {d.qid for dets in run_detections.values() for d in dets}
@@ -470,16 +504,20 @@ def _neutral(key: str, grid: GridView, result: Result, run_detections: dict[str,
     # that names exactly that one CVE: a QID naming several scores the advisory, not each CVE, and its score stays on the
     # QID (George, Q47b; qualys-tap#146). Where several such QIDs name one CVE, the lowest-numbered with a score gives
     # it, so the result never depends on read order.
-    in_scope = {cve for qid in cves_by_qid if qid in vulns for cve in cves_by_qid[qid]} | {g.cve for g in groups}
+    # Every QID the knowledge base returned, named by a detection or not: its claim says its CVE list is whole, so
+    # its edges are written whole too, or the claim would retire the edges a held QID still has (X7).
+    returned_cves = {qid: neutral.cve_ids(vulns[qid].get("cve_list")) for qid in vulns}
+    named_cves = {**cves_by_qid, **returned_cves}
+    in_scope = {cve for cves in returned_cves.values() for cve in cves} | {g.cve for g in groups}
     scores: dict[str, dict[str, Any]] = {cve: {} for cve in in_scope if neutral.usable_vuln_id(cve)}
-    for qid in sorted(cves_by_qid, key=int):
-        if len(cves_by_qid[qid]) != 1:
-            if cves_by_qid[qid]:
+    for qid in sorted(named_cves, key=int):
+        if len(named_cves[qid]) != 1:
+            if named_cves[qid]:
                 result.count("qids_not_scored_multi_cve")
             continue
-        (cve,) = cves_by_qid[qid]
+        (cve,) = named_cves[qid]
         if cve in scores and not scores[cve]:
-            scores[cve] = neutral.cvss_of(records[qid])
+            scores[cve] = neutral.cvss_of(vulns[qid] if qid in vulns else records[qid])
     held = grid.vulnerabilities(scores)
     defaults = grid.default_dimensions(neutral.VULNERABILITY_TYPE)
     for cve in sorted(scores):
@@ -491,8 +529,8 @@ def _neutral(key: str, grid: GridView, result: Result, run_detections: dict[str,
             # this read and the import is replaced; tap has no write that yields to a held value.
             result.nodes.append(neutral.vulnerability_node(f"v:{cve}", cve, held[cve]["dimensions"], scores[cve]))
             result.count("vulnerabilities_scored")
-    for qid in sorted(q for q in cves_by_qid if q in vulns):
-        for cve in cves_by_qid[qid]:
+    for qid in sorted(returned_cves, key=int):
+        for cve in returned_cves[qid]:
             if neutral.usable_vuln_id(cve):
                 result.edges.append(edge_to_key(f"e-cve-{qid}-{cve}", neutral.ABOUT_VULNERABILITY, f"q{qid}", neutral.VULNERABILITY_TYPE, {"vuln_id": cve}))
 
@@ -529,8 +567,17 @@ def _neutral(key: str, grid: GridView, result: Result, run_detections: dict[str,
         ref = f"n:{grp.host_id}:{grp.cve}"
         first = min((t for d in grp.detections if (t := parse_time(d.first_found_datetime))), default=None)
         result.nodes.append(neutral.finding_node(ref, key, host_names.get(grp.host_id, f"host {grp.host_id}"), grp, finding_dims, first))
+        sealed = [d for d in grp.detections if d.ref in result.seal_refs]
+        if sealed and not grp.open:
+            # Withdrawn by absence (qualys-tap#147): the finding's new status rides in the seal with the detections that
+            # changed it, and nothing else is sent for it. Its edges stand as written, and no claim is made, so none of
+            # them is retired by a read that did not see its host.
+            result.seal_refs.add(ref)
+            result.count("neutral_findings")
+            result.count(f"neutral_findings_{grp.status}")
+            continue
         for d in grp.detections:
-            if d.ref is not None:
+            if d.ref is not None and d.ref not in result.seal_refs:
                 result.edges.append(edge(f"e-det-{d.ref}-{grp.cve}", neutral.DETAILS, d.ref, ref))
         carriers = grp.carriers()
         if not carriers:
@@ -549,7 +596,7 @@ def _neutral(key: str, grid: GridView, result: Result, run_detections: dict[str,
         result.authority.append(neutral.found_on_claim(key, grp.host_id, grp.cve, complete=sure))
         # Which detections detail it: whole only when every detection behind it was written this run. A held one this
         # read did not return still details it, and a complete claim would retire its edge (qualys-tap#149).
-        result.authority.append(neutral.details_claim(key, grp.host_id, grp.cve, complete=sure and all(d.ref is not None for d in grp.detections)))
+        result.authority.append(neutral.details_claim(key, grp.host_id, grp.cve, complete=sure and not sealed and all(d.ref is not None for d in grp.detections)))
         found = (host_ends or {}).get(grp.host_id)
         if found is None:
             result.count("findings_found_on_unkeyed")
@@ -561,9 +608,32 @@ def _neutral(key: str, grid: GridView, result: Result, run_detections: dict[str,
                                  "edge": {"from_ref": ref, **target, "edge_type": neutral.FOUND_ON, "properties": {}}})
             result.count("findings_found_on")
         result.count("neutral_findings")
-        result.count("neutral_findings_open" if grp.open else "neutral_findings_resolved")
+        result.count(f"neutral_findings_{grp.status}")
 #: The reference edges a Qualys host sends from itself; qualys is their only writer (qualys-tap#149).
 _HOST_REFERENCES = (shared_host.TRACKS_HOST, "TRACKS_EC2_INSTANCE__qualys")
+
+
+def _keep_ignored_since(key: str, grid: GridView, result: Result, run_detections: dict[str, list[neutral.Detection]]) -> None:
+    """A detection read ignored again keeps the run that first withdrew it, so a re-read changes nothing (X7).
+
+    Without this every run would stamp its own id on a detection still ignored, and the finding's ``withdrawn_at``
+    would move to the latest run instead of saying when the operator's decision first took effect.
+    """
+    ignored = {(host_id, d.qid, d.unique_vuln_id): d for host_id, dets in run_detections.items() for d in dets
+               if d.ref is not None and d.withdrawal_reason == IGNORED_IN_QUALYS}
+    if not ignored:
+        return
+    held = grid.host_detections(key, {host_id for host_id, _, _ in ignored})
+    since = {(host_id, row["qid"], row["unique_vuln_id"]): row["withdrawn_in_run"] for host_id, rows in held.items() for row in rows
+             if row.get("state") == "withdrawn" and row.get("withdrawal_reason") == IGNORED_IN_QUALYS and row.get("withdrawn_in_run")}
+    if not since:
+        return
+    starts = grid.run_starts(key, set(since.values()))
+    written = {n["entity"]["ref"]: n["node"] for n in result.nodes if n["entity"]["entity_type"] == QualysDetection.ENTITY_TYPE}
+    for parts, detection in ignored.items():
+        if parts in since:
+            written[detection.ref]["withdrawn_in_run"] = since[parts]
+            detection.withdrawn_at = starts.get(since[parts])
 
 
 def _reference_claims(key: str, result: Result, returned: set[str]) -> None:
@@ -586,6 +656,52 @@ def _reference_claims(key: str, result: Result, returned: set[str]) -> None:
     for qid in sorted(returned, key=int):
         result.authority.append({"edge_type": neutral.ABOUT_VULNERABILITY, "anchor": {"entity_type": QualysQid.ENTITY_TYPE, "key": {"subscription_key": key, "qid": qid}},
                                  "direction": "outbound", "read": "complete" if whole else "partial"})
+
+
+def _absence(key: str, run: Run, grid: GridView, result: Result, fully_complete: bool, seen_hosts: set[str],
+             seen_detections: set[tuple[str, str, str]], run_detections: dict[str, list[neutral.Detection]], host_names: dict[str, str],
+             sub_node: dict[str, Any]) -> None:
+    """Qualys as canonical for the open set, where the run configuration opts in (George, Q48a-d; qualys-tap#147).
+
+    After a fully complete read of the standing scope (the detection walk alone decides it, Q48d), every detection the
+    grid holds open that the read did not return is withdrawn, with this run and a reason: ``absent from a complete
+    read`` on a host the read returned, ``host absent from a complete read`` on one it did not (Q48b). Nothing is deleted,
+    and nothing is marked resolved. The rewrites ride in the seal (``seal_refs``), so a run whose write stops short
+    withdraws nothing. Each withdrawn detection joins the run's detections, so its neutral findings are recomputed.
+
+    A host the grid holds withdrawn that comes back in a read that was not complete may still hold detections an
+    earlier read withdrew, which a window read need not return; it makes the next read complete (Q48c). A fully
+    complete read reads it whole and clears that.
+    """
+    returning = [h for h, row in grid.host_records(key, seen_hosts).items() if row.get("state") == "withdrawn"]
+    if fully_complete:
+        sub_node["node"]["complete_read_due"] = None
+    elif returning:
+        sub_node["node"]["complete_read_due"] = True
+        result.count("hosts_returning", len(returning))
+    if not fully_complete:
+        return
+    gone: list[dict[str, Any]] = []
+    for row in grid.open_detections(key):
+        parts = (row.get("host_id"), row.get("qid"), row.get("unique_vuln_id"))
+        if parts not in seen_detections:
+            gone.append(row)
+    absent_hosts = {row["host_id"] for row in gone if row["host_id"] not in seen_hosts}
+    names = grid.host_records(key, absent_hosts)
+    for row in sorted(gone, key=lambda r: (r["host_id"], int(r["qid"]), r["unique_vuln_id"])):
+        host_id, qid, unique = row["host_id"], row["qid"], row["unique_vuln_id"]
+        reason = ABSENT if host_id in seen_hosts else HOST_ABSENT
+        ref = "wd" + "-".join((host_id, qid, unique))
+        rewritten = {**row, "state": "withdrawn", "resolution_source": None, "withdrawn_in_run": run.run_id, "withdrawal_reason": reason}
+        result.nodes.append(envelope(ref, QualysDetection, f"QID {qid} on host {host_id}", rewritten))
+        result.seal_refs.add(ref)
+        run_detections.setdefault(host_id, []).append(neutral.Detection(
+            qid, unique, "withdrawn", row.get("severity"), row.get("first_found_datetime"), row.get("package_observations"), ref,
+            withdrawal_reason=reason, withdrawn_at=run.started_at))
+        if host_id not in host_names:
+            stored = names.get(host_id) or {}
+            host_names[host_id] = stored.get("dns") or stored.get("ip") or f"host {host_id}"
+        result.count("detections_withdrawn_absent" if reason == ABSENT else "detections_withdrawn_host_absent")
 
 
 def _want_ec2(host_ref: str, host: dict[str, Any], wanted: dict[str, str], result: Result) -> None:
@@ -766,19 +882,29 @@ def decompose(run: Run, pages: list[DetectionPage], kb_pages: list[KnowledgeBase
                     continue
                 seen_detections.add(parts)
                 ref = "d" + "-".join(parts)
-                result.nodes.append(_detection_node(ref, key, host_id, host.get("os"), detection, result))
+                result.nodes.append(_detection_node(ref, key, host_id, host.get("os"), detection, result,
+                                                    run.run_id if run.ignored_leaves_open_set else None))
                 written = result.nodes[-1]["node"]
                 run_detections.setdefault(host_id, []).append(neutral.Detection(
-                    parts[1], parts[2], written["state"], written.get("severity"), written.get("first_found_datetime"), written["package_observations"], ref))
+                    parts[1], parts[2], written["state"], written.get("severity"), written.get("first_found_datetime"), written["package_observations"], ref,
+                    withdrawal_reason=written.get("withdrawal_reason"), withdrawn_at=run.started_at if written["state"] == "withdrawn" else None))
                 result.edges.append(edge(f"e-on-{ref}", "DETECTED_ON_HOST__qualys", ref, host_ref))
                 result.edges.append(edge_to_key(f"e-qid-{ref}", "ABOUT_QID__qualys", ref, QualysQid.ENTITY_TYPE, {"subscription_key": key, "qid": parts[1]}))
                 qids_named.add(parts[1])
-                result.count("detections_resolved" if detection.get("status") == "Fixed" else "detections_open")
+                result.count({"resolved": "detections_resolved", "open": "detections_open"}.get(written["state"], "detections_withdrawn"))
         if partly:
             result.partly_read_pages += 1
             result.scopes_not_read.append({"scope": f"detection page {number + 1}", "reason": "partly read: an entry had no usable key"})
     result.count("hosts", len(seen_hosts))
     result.count("detections", len(seen_detections))
+    # Withdrawal, and the record of a complete read: only a complete read with nothing partly read counts.
+    # A complete read with no read time cannot say when the data was read, so it records no complete read and
+    # withdraws nothing; a live run sets read_at to its own start, a file run to Qualys's response time.
+    fully_complete = read_kind == COMPLETE and not result.partly_read_pages and run.read_at is not None and run.walk_complete is not False
+    if run.ignored_leaves_open_set:
+        _keep_ignored_since(key, grid, result, run_detections)
+    if run.absence_retires:
+        _absence(key, run, grid, result, fully_complete, seen_hosts, seen_detections, run_detections, host_names, sub_node)
     _inventory(key, run, grid, result, seen_hosts)
     # Every keyed host the run read is written as the shared computing_core host, whether or not host assets were
     # read: it is where each finding is found (atc2 under George Q7a/Q8a, 2026-12-10; req-qualys-found-on). Host
@@ -835,12 +961,11 @@ def decompose(run: Run, pages: list[DetectionPage], kb_pages: list[KnowledgeBase
         _tags(key, run, grid, result)
     _reference_claims(key, result, returned)
 
-    # Withdrawal, and the record of a complete read: only a complete read with nothing partly read counts.
-    # A complete read with no read time cannot say when the data was read, so it records no complete read and
-    # withdraws nothing; a live run sets read_at to its own start, a file run to Qualys's response time.
-    fully_complete = read_kind == COMPLETE and not result.partly_read_pages and run.read_at is not None and run.walk_complete is not False
     if fully_complete:
         sub_node["node"]["last_complete_read_at"] = run.read_at.isoformat()
+        # A fully complete read is the read a returning host made due, whether or not absence_retires is still on;
+        # clearing it only in _absence left it set for good after an operator opted out (PR# 159 - qualys-tap review).
+        sub_node["node"]["complete_read_due"] = None
         for host_id, stored in sorted(grid.current_hosts(key).items()):
             if host_id in seen_hosts:
                 continue
@@ -960,7 +1085,11 @@ def documents(result: Result, run: Run, *, max_keys: int | None = None) -> list[
     hub_nodes = {n["entity"]["ref"]: n for n in result.nodes if n["entity"]["ref"] in _HUBS}
     sub, the_run = hub_nodes["sub"], hub_nodes["run"]
     sub_key = {"instance_name": sub["node"]["instance_name"]}
-    withdrawn = [n for n in result.nodes if n["entity"]["ref"] not in _HUBS and n["node"].get("withdrawn_in_run") == run.run_id]
+    # The seal writes the hosts and tags this read withdrew, and what an absence withdrew (``seal_refs``). A detection
+    # withdrawn because Qualys reports it ignored was read this run, so it rides with its host in the body.
+    withdrawn = [n for n in result.nodes if n["entity"]["ref"] not in _HUBS and (
+        n["entity"]["ref"] in result.seal_refs
+        or (n["entity"]["entity_type"] in (QualysHost.ENTITY_TYPE, QualysTag.ENTITY_TYPE) and n["node"].get("withdrawn_in_run") == run.run_id))]
     withdrawn_refs = {n["entity"]["ref"] for n in withdrawn}
     seal_refs = set(_HUBS) | withdrawn_refs
     body = [n for n in result.nodes if n["entity"]["ref"] not in _HUBS and n["entity"]["ref"] not in withdrawn_refs]

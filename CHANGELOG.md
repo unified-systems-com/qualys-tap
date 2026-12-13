@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.20.0](https://github.com/unified-systems-com/qualys-tap/compare/v0.19.4...v0.20.0) (2026-12-13)
+
+
+### ⚠ BREAKING CHANGES
+
+* version 5 run configurations must also declare absence_retires and ignored_leaves_open_set; false for both keeps the earlier behaviour.
+
+### Features
+
+* a withdrawn finding says when, and a re-run over unchanged Qualys changes nothing ([72b4da2](https://github.com/unified-systems-com/qualys-tap/commit/72b4da2082267b1722684ae81f2aa4fb91861898))
+* a withdrawn finding says why, on compliance_core 0.9.6 ([b54d15b](https://github.com/unified-systems-com/qualys-tap/commit/b54d15b39d8963fab6407e859c8b5d82428bbfc2))
+* opt-in withdrawal by absence and by Qualys's ignore flags ([bdfbec8](https://github.com/unified-systems-com/qualys-tap/commit/bdfbec825f1d5fa422cbde8031f27022035a2b87))
+* require compliance_core 0.9.7 for the finding's withdrawn_at ([7180a92](https://github.com/unified-systems-com/qualys-tap/commit/7180a92046fa8746ed6835592ae732d84b72497d))
+
+
+### Bug Fixes
+
+* an oversized interval is a settings refusal, and a complete read clears the due read ([6901874](https://github.com/unified-systems-com/qualys-tap/commit/69018748326632594bd6d0629036730f98d7623c))
+* one blank line after decompose's imports (ruff I001) ([8891ebe](https://github.com/unified-systems-com/qualys-tap/commit/8891ebe88c23378df9e7d441612544ae96a6f9ac))
+
 ## [0.19.4](https://github.com/unified-systems-com/qualys-tap/compare/v0.19.3...v0.19.4) (2026-12-11)
 
 

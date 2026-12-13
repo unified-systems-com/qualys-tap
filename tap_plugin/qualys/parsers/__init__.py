@@ -37,10 +37,11 @@ class PackageObservation:
     """One package a parser read from result text, with the exact line it came from.
 
     Every field but ``mapping_unambiguous`` may be null. ``mapping_unambiguous`` is true only when ``ecosystem``,
-    ``name`` and ``installed_version`` identify exactly one ``computing_core`` package.
+    ``distro``, ``name`` and ``installed_version`` identify exactly one ``computing_core`` package.
     """
 
     ecosystem: str | None
+    distro: str | None
     name: str | None
     installed_version: str | None
     required_version: str | None

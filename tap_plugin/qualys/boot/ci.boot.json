@@ -14,8 +14,8 @@
         "source": {
           "type": "git",
           "url": "https://github.com/unified-systems-com/computing-core-tap",
-          "rev": "v0.13.3",
-          "commit": "3a7a19257afad0303aed2b15d0ca2545bff0eb5f"
+          "rev": "v0.16.0",
+          "commit": "6a10c19ec1b50a6d874ffcd3dfd07266f2844bb7"
         }
       },
       {
@@ -34,8 +34,8 @@
         "source": {
           "type": "git",
           "url": "https://github.com/unified-systems-com/aws-core-tap",
-          "rev": "v0.10.6",
-          "commit": "efcecdd292f9bc005e4bd48258e5f2e80a13e1bb"
+          "rev": "v0.11.0",
+          "commit": "c374128b46df90f11164ade3fc96fdf7edc15db0"
         }
       },
       {

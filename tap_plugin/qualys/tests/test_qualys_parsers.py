@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from tap_plugin.computing_core.package_identity import distro_problem
 from tap_plugin.qualys import parsers
 from tap_plugin.qualys.parsers import package_table
 
@@ -64,7 +65,7 @@ class TestRegistry:
 class TestFourStates:
     def test_parsed(self) -> None:
         got = _parse(_fixture("package_table.txt"))
-        assert got.state == "parsed" and got.parser_version == "package_table/2" and len(got.observations) == 2
+        assert got.state == "parsed" and got.parser_version == "package_table/3" and len(got.observations) == 2
 
     @pytest.mark.parametrize("results", [None, "", "Vulnerable registry key found\tHKLM\\Software\\X", "Packages:\nfoo 1.0"])
     def test_no_parser_is_not_no_package(self, results: str | None) -> None:
@@ -73,7 +74,7 @@ class TestFourStates:
 
     def test_parser_failed(self) -> None:
         got = _parse("Package\tInstalled Version\tRequired Version\nnot a row")
-        assert got.state == "parser_failed" and got.parser_version == "package_table/2" and "no package row" in got.failure
+        assert got.state == "parser_failed" and got.parser_version == "package_table/3" and "no package row" in got.failure
 
     def test_not_applicable(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(parsers, "NOT_APPLICABLE", {"45038": "an information-gathering QID"})
@@ -112,14 +113,45 @@ class TestPackageTable:
     def test_empty_required_version_is_null(self) -> None:
         assert _parse("Package\tInstalled Version\tRequired Version\ncurl\t7.88.1-10\t").observations[0].required_version is None
 
+    @pytest.mark.spec("req-qualys-parsers-7")
     @pytest.mark.parametrize(
-        ("os_name", "ecosystem"),
-        [("Ubuntu 22.04", "deb"), ("Amazon Linux 2023", "rpm"), ("Red Hat Enterprise Linux 9.3", "rpm"), ("SUSE Linux Enterprise Server 15", "rpm"), ("Windows Server 2022", None), (None, None)],
+        ("os_name", "ecosystem", "distro"),
+        [
+            ("Debian GNU/Linux 12", "deb", "debian"),
+            ("Ubuntu 22.04", "deb", "ubuntu"),
+            ("Amazon Linux 2023", "rpm", "amzn"),
+            ("Amazon Linux 2", "rpm", "amzn"),
+            ("Red Hat Enterprise Linux 9.3", "rpm", "rhel"),
+            ("RHEL 8", "rpm", "rhel"),
+            ("Oracle Linux 9", "rpm", "ol"),
+            ("CentOS Stream 9", "rpm", "centos"),
+            ("Fedora 39", "rpm", "fedora"),
+            ("Rocky Linux 9.3", "rpm", "rocky"),
+            ("AlmaLinux 9.3", "rpm", "almalinux"),
+            ("Alma Linux 8", "rpm", "almalinux"),
+            ("SUSE Linux Enterprise Server 15", "rpm", "sles"),
+            ("SLES 15 SP5", "rpm", "sles"),
+            ("openSUSE Leap 15.5", "rpm", "opensuse-leap"),
+            ("openSUSE Tumbleweed", "rpm", "opensuse-tumbleweed"),
+            # A distribution not named, or two named: the package type is still read, the distro is not.
+            ("openSUSE 15", "rpm", None),
+            ("SUSE Linux 11", "rpm", None),
+            ("Red Hat Enterprise Linux 7 (CentOS)", "rpm", None),
+            ("Ubuntu on Debian", "deb", None),
+            ("Windows Server 2022", None, None),
+            ("macOS 14", None, None),
+            (None, None, None),
+        ],
     )
-    def test_ecosystem_from_os(self, os_name: str | None, ecosystem: str | None) -> None:
+    def test_ecosystem_and_distro_from_os(self, os_name: str | None, ecosystem: str | None, distro: str | None) -> None:
         (only,) = _parse("Package\tInstalled Version\tRequired Version\ncurl\t8.5.0-1\t8.5.0-2", os_name).observations
-        assert only.ecosystem == ecosystem
-        assert only.mapping_unambiguous is (ecosystem is not None)
+        assert (only.ecosystem, only.distro) == (ecosystem, distro)
+        assert only.mapping_unambiguous is (distro is not None)
+
+    @pytest.mark.spec("req-qualys-parsers-7")
+    def test_every_distro_written_is_one_computing_core_accepts(self) -> None:
+        for _, ecosystem, distro in package_table._DISTROS:
+            assert distro_problem(ecosystem, distro) is None, distro
 
     def test_a_dpkg_epoch_is_ambiguous(self) -> None:
         (only,) = _parse("Package\tInstalled Version\tRequired Version\npkg\t1:2.38.1-5+deb12u1\tz", DEBIAN).observations
@@ -158,4 +190,4 @@ class TestPackageTable:
 
 def test_registry_import_is_stable() -> None:
     # Re-importing builds the same registry: claims are checked at import, not lazily.
-    assert set(importlib.reload(parsers).REGISTERED) == {"package_table/2"}
+    assert set(importlib.reload(parsers).REGISTERED) == {"package_table/3"}

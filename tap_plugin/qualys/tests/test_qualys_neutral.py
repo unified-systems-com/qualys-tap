@@ -30,7 +30,7 @@ from tap_plugin.qualys.tests.test_qualys_decompose import FakeGrid
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 HOST = "https://qualysapi.qg2.apps.qualys.com"
 KEY = subscription_key("acme")
-WEBKIT = ("deb", "webkit2gtk", "2.44.2-1~deb12u1")
+WEBKIT = ("deb", "ubuntu", "webkit2gtk", "2.44.2-1~deb12u1")
 
 
 def _run(kind: str = COMPLETE) -> Run:
@@ -217,18 +217,18 @@ class TestReviewRound1:
     def _group(*rows: tuple[str | None, ...]) -> neutral.Group:
         grp = neutral.Group("1001", "CVE-1")
         for n, (required,) in enumerate(rows):
-            observation = {"ecosystem": "deb", "name": "curl", "installed_version": "7.88.1-10", "required_version": required, "mapping_unambiguous": True}
+            observation = {"ecosystem": "deb", "distro": "ubuntu", "name": "curl", "installed_version": "7.88.1-10", "required_version": required, "mapping_unambiguous": True}
             grp.detections.append(neutral.Detection(str(n), str(n), "open", None, None, [observation]))
         return grp
 
     def test_a_row_without_a_required_version_never_hides_one(self) -> None:
-        assert self._group((None,), ("7.88.1-11",)).packages() == {("deb", "curl", "7.88.1-10"): "7.88.1-11"}
+        assert self._group((None,), ("7.88.1-11",)).packages() == {("deb", "ubuntu", "curl", "7.88.1-10"): "7.88.1-11"}
 
     def test_disagreeing_required_versions_give_none(self) -> None:
         # 10.0 sorts before 9.0 as a string; disagreement gives no version at all, in either order.
         one = self._group(("9.0",), ("10.0",)).packages()
         two = self._group(("10.0",), ("9.0",)).packages()
-        assert one == two == {("deb", "curl", "7.88.1-10"): None}
+        assert one == two == {("deb", "ubuntu", "curl", "7.88.1-10"): None}
 
     def test_disagreeing_versions_put_no_fixed_versions_on_the_edge(self) -> None:
         two_rows = "webkit2gtk\t2.44.2-1~deb12u1\t2.44.3-1~deb12u1\nwebkit2gtk\t2.44.2-1~deb12u1\t2.44.4-1~deb12u1"
@@ -331,11 +331,11 @@ class TestPackageLink:
         # Qualys writes the installed RPM with its architecture and the required version without it (#117).
         pages = _pages(**{"Ubuntu 22.04.4 LTS": "Amazon Linux 2023", "webkit2gtk\t2.44.2-1~deb12u1\t2.44.3-1~deb12u1": "kernel\t6.1.176-221.360.amzn2023.x86_64\t6.1.176-221.367.amzn2023"})
         result = decompose(_run(), pages, _kb(_vuln("6666666", "CVE-1")), FakeGrid())
-        kernel = ("rpm", "kernel", "6.1.176-221.360.amzn2023")
+        kernel = ("rpm", "amzn", "kernel", "6.1.176-221.360.amzn2023")
         (link,) = _edges(result, neutral.FOUND_IN_PACKAGE)
         assert link["to_key"] == neutral.package_ref(kernel)
         (package,) = _of(result, neutral.PACKAGE_TYPE)
-        assert package["node"] == {"ecosystem": "rpm", "name": "kernel", "version": "6.1.176-221.360.amzn2023"}
+        assert package["node"] == {"ecosystem": "rpm", "distro": "amzn", "name": "kernel", "version": "6.1.176-221.360.amzn2023"}
         (carries,) = _edges(result, neutral.CARRIES)
         assert carries["from_key"] == neutral.package_ref(kernel)
         (concerns,) = _edges(result, neutral.CONCERNS)
@@ -352,7 +352,7 @@ class TestPackageLink:
         (link,) = _edges(result, neutral.FOUND_IN_PACKAGE)
         assert link["from_ref"] == "d1001-6666666-7000001" and link["to_key"] == neutral.package_ref(WEBKIT)
         (package,) = _of(result, neutral.PACKAGE_TYPE)
-        assert package["node"] == {"ecosystem": "deb", "name": "webkit2gtk", "version": "2.44.2-1~deb12u1"}
+        assert package["node"] == {"ecosystem": "deb", "distro": "ubuntu", "name": "webkit2gtk", "version": "2.44.2-1~deb12u1"}
 
     def test_held_package_is_never_written(self) -> None:
         grid = FakeGrid()
@@ -378,7 +378,7 @@ class TestImported:
         self._load()
         finding = apps.get_model("compliance_core", "ComplianceFinding").objects.get(source="qualys")
         assert finding.status == "open" and finding.source_key == neutral.source_key(KEY, "1001", "CVE-2024-40780")
-        package = apps.get_model("computing_core", "Package").objects.get(ecosystem="deb", name="webkit2gtk")
+        package = apps.get_model("computing_core", "Package").objects.get(ecosystem="deb", distro="ubuntu", name="webkit2gtk")
         (carries,) = Edge.objects.filter(edge_type=neutral.CARRIES)
         assert (carries.from_entity_id, carries.to_entity_id) == (package.entity_id, finding.entity_id)
         record = apps.get_model("compliance_core", "ComplianceVulnerability").objects.get(vuln_id="CVE-2024-40780")
@@ -438,7 +438,7 @@ class TestImported:
         assert (after.cvss_score, after.cvss_version, after.cvss_source, after.title) == (8.8, "3", "Qualys knowledge base", "kept")
 
     def test_a_held_package_is_left_exactly_as_it_was(self) -> None:
-        assert create_node("computing_core__package", {"ecosystem": "deb", "name": "webkit2gtk", "version": "2.44.2-1~deb12u1", "purl": "pkg:deb/debian/webkit2gtk@2.44.2-1~deb12u1"}).success
+        assert create_node("computing_core__package", {"ecosystem": "deb", "distro": "ubuntu", "name": "webkit2gtk", "version": "2.44.2-1~deb12u1", "purl": "pkg:deb/ubuntu/webkit2gtk@2.44.2-1~deb12u1"}).success
         model = apps.get_model("computing_core", "Package")
         before = model.objects.get(name="webkit2gtk")
         snapshot, version = model_to_dict(before), before.entity.version

@@ -50,7 +50,7 @@ class TestX4:
     def test_package_carries_where_the_parser_is_sure(self, tmp_path: Path) -> None:
         assert "loaded run" in _load(make_archive(tmp_path))
         finding = _finding()
-        package = apps.get_model("computing_core", "Package").objects.get(ecosystem="deb", name="webkit2gtk", version="2.44.2-1~deb12u1")
+        package = apps.get_model("computing_core", "Package").objects.get(ecosystem="deb", distro="ubuntu", name="webkit2gtk", version="2.44.2-1~deb12u1")
         assert finding.status == "open" and _carrier_of(finding) == package.entity_id
         assert Edge.objects.filter(edge_type=neutral.CONCERNS, from_entity_id=finding.entity_id).count() == 1
 

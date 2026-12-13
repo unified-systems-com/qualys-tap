@@ -11,6 +11,7 @@ from typing import Any
 from django.apps import apps
 from django.db import DatabaseError, connection
 from django.forms.models import model_to_dict
+from tap_plugin.qualys import neutral
 from tap_plugin.qualys.models.detection import QualysDetection
 from tap_plugin.qualys.models.host import QualysHost
 from tap_plugin.qualys.models.qid import QualysQid
@@ -98,13 +99,13 @@ class GridStore:
         rows = model.objects.filter(vuln_id__in=ids).select_related("entity")
         return {row.vuln_id: {"scored": row.cvss_score is not None, "dimensions": dict(view(row.entity.dimensions))} for row in rows}
 
-    def held_packages(self, keys: Iterable[tuple[str, str, str]]) -> set[tuple[str, str, str]]:
+    def held_packages(self, keys: Iterable[neutral.PackageKey]) -> set[neutral.PackageKey]:
         keys = set(keys)
         if not keys:
             return set()
         model = apps.get_model("computing_core", "Package")
-        names = {k[1] for k in keys}
-        rows = model.objects.filter(name__in=names).values_list("ecosystem", "name", "version")
+        names = {k[2] for k in keys}
+        rows = model.objects.filter(name__in=names).values_list("ecosystem", "distro", "name", "version")
         return {row for row in rows if row in keys}
 
     def held_findings(self, source_keys: Iterable[str]) -> set[str]:

@@ -129,7 +129,7 @@ class GridView(Protocol):
         """Held shared records by exact id: ``{"scored": bool, "dimensions": {...}}``."""
         ...
 
-    def held_packages(self, keys: Iterable[tuple[str, str, str]]) -> set[tuple[str, str, str]]: ...
+    def held_packages(self, keys: Iterable[neutral.PackageKey]) -> set[neutral.PackageKey]: ...
 
     def held_findings(self, source_keys: Iterable[str]) -> set[str]:
         """Which of these neutral finding source keys the grid holds for source ``qualys``."""
@@ -537,7 +537,7 @@ def _neutral(key: str, grid: GridView, result: Result, run_detections: dict[str,
     # Packages: a link from each detection read this run to each package a parser was sure of, and every
     # package a link or a carrier names created with its key fields where neither the grid nor this batch holds it
     # (the installed software may have created it already: one ref twice is a refused batch).
-    wanted: set[tuple[str, str, str]] = set()
+    wanted: set[neutral.PackageKey] = set()
     for dets in run_detections.values():
         for d in dets:
             if d.ref is None:

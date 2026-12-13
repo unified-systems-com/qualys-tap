@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from tap_plugin.computing_core.package_identity import distro_problem
 from tap_plugin.qualys.models.detection import WITHDRAWAL_REASONS
 from tap_plugin.qualys.parsers.package_table import package_version, without_arch
 
@@ -92,35 +93,40 @@ def cvss_of(vuln: dict[str, Any]) -> dict[str, Any]:
     return {}
 
 
+#: computing_core's package key, in its order: ecosystem, distro, name, version (req-computing-core-package-9).
+PackageKey = tuple[str, str, str, str]
+
+
 def _package_limits() -> tuple[int | None, ...]:
     """The column widths of computing_core's package key, read from the installed model, not copied here."""
     from django.apps import apps
 
     model = apps.get_model("computing_core", "Package")
-    return tuple(model._meta.get_field(name).max_length for name in ("ecosystem", "name", "version"))
+    return tuple(model._meta.get_field(name).max_length for name in ("ecosystem", "distro", "name", "version"))
 
 
-def package_fits(parts: tuple[str, str, str]) -> bool:
+def package_fits(parts: PackageKey) -> bool:
     """Whether a key's parts fit the package columns; one that does not is never sent, so it cannot fail a batch."""
     return all(limit is None or len(part) <= limit for part, limit in zip(parts, _package_limits(), strict=True))
 
 
-def package_key(observation: dict[str, Any]) -> tuple[str, str, str] | None:
+def package_key(observation: dict[str, Any]) -> PackageKey | None:
     """The computing_core package an observation names, only where the parser was sure and the key fits (-1)."""
     if observation.get("mapping_unambiguous") is not True:
         return None
-    ecosystem, name, installed = observation.get("ecosystem"), observation.get("name"), observation.get("installed_version")
+    ecosystem, distro, name = observation.get("ecosystem"), observation.get("distro"), observation.get("name")
+    installed = observation.get("installed_version")
     # The raw installed version stays on the observation as evidence; the package is keyed by computing_core's
     # spelling of it, an RPM's architecture token removed (req-qualys-parsers-6).
     version = package_version(ecosystem, installed) if isinstance(ecosystem, str) and isinstance(installed, str) else None
-    parts = (ecosystem, name, version)
-    if not all(isinstance(p, str) and p for p in parts):
+    parts = (ecosystem, distro, name, version)
+    if not all(isinstance(p, str) and p for p in parts) or distro_problem(ecosystem, distro) is not None:  # type: ignore[arg-type]
         return None
     return parts if package_fits(parts) else None  # type: ignore[return-value,arg-type]
 
 
-def package_ref(key: tuple[str, str, str]) -> dict[str, Any]:
-    return {"entity_type": PACKAGE_TYPE, "key": {"ecosystem": key[0], "name": key[1], "version": key[2]}}
+def package_ref(key: PackageKey) -> dict[str, Any]:
+    return {"entity_type": PACKAGE_TYPE, "key": {"ecosystem": key[0], "distro": key[1], "name": key[2], "version": key[3]}}
 
 
 #: A detection's withdrawal reason in compliance_core's convention for the finding's ``withdrawal_reason``
@@ -199,13 +205,13 @@ class Group:
     def read_this_run(self) -> bool:
         return any(d.ref is not None for d in self.detections)
 
-    def packages(self) -> dict[tuple[str, str, str], str | None]:
+    def packages(self) -> dict[PackageKey, str | None]:
         """The packages parsers were sure of across the group, each with the required version its rows gave.
 
         A row with no required version never hides one another row gave. Where rows disagree there is no single
         answer, so none is given: no version is chosen by string order, which would put ``10.0`` before ``9.0``.
         """
-        versions: dict[tuple[str, str, str], set[str]] = {}
+        versions: dict[PackageKey, set[str]] = {}
         for detection in self.detections:
             for observation in detection.package_observations or []:
                 key = package_key(observation)
@@ -215,7 +221,7 @@ class Group:
                     versions.setdefault(key, set()).update([required] if required else [])
         return {key: (next(iter(found)) if len(found) == 1 else None) for key, found in versions.items()}
 
-    def carriers(self) -> list[tuple[str, str, str]]:
+    def carriers(self) -> list[PackageKey]:
         """Every package parsers resolved for the finding, sorted; empty means the host carries it (req-qualys-neutral-3).
 
         Ruled 2026-11-29 (Q57a, replacing Q7b): several binary packages built from one source (``kernel``,
@@ -276,12 +282,12 @@ def vulnerability_node(ref: str, vuln_id: str, dimensions: dict[str, Any], score
     return {"entity": {"ref": ref, "entity_type": VULNERABILITY_TYPE, "name": vuln_id, "dimensions": dict(dimensions)}, "node": {"vuln_id": vuln_id, **scores}}
 
 
-def package_node(ref: str, key: tuple[str, str, str], dimensions: dict[str, str]) -> dict[str, Any]:
+def package_node(ref: str, key: PackageKey, dimensions: dict[str, str]) -> dict[str, Any]:
     """An absent package, created with its key fields and no others (ruled Q8b, req-qualys-package-link-2)."""
     return {
         # The envelope name is the package's own name field: the importer refuses one that differs from the payload.
-        "entity": {"ref": ref, "entity_type": PACKAGE_TYPE, "name": key[1], "dimensions": dict(dimensions)},
-        "node": {"ecosystem": key[0], "name": key[1], "version": key[2]},
+        "entity": {"ref": ref, "entity_type": PACKAGE_TYPE, "name": key[2], "dimensions": dict(dimensions)},
+        "node": {"ecosystem": key[0], "distro": key[1], "name": key[2], "version": key[3]},
     }
 
 

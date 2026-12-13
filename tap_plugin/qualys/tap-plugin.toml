@@ -51,4 +51,4 @@ dimension = "grift/dimension.grift.json"
 [[boot.records]]
 name = "ci"
 description = "RESERVED NAME (req-boot-bootstrap-ci-record): the stack this plugin's own tests run in - depends_on closure + self, offline, credential-free. The consumer flips self to editable."
-sha256 = "9bf30387492df6b6b4ff7bd74fb300a4c5ecfeac95b5fb9ca6109b5665ae0cb9"
+sha256 = "824db93476645fee142b6907d60e626da60ea3a80e998bd142794735a4ee90ef"

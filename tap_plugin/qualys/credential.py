@@ -300,6 +300,12 @@ def subscription_from_settings(settings: Mapping[str, Any], instance_name: str) 
         scope.append((EXCLUDE_TAG_IDS, excluded))
     if declared[MAX_DAYS] is not None:
         scope.append((MAX_DAYS, declared[MAX_DAYS]))
+    try:
+        complete_read_interval = timedelta(hours=data["complete_read_interval_hours"])
+    except OverflowError:
+        # The schema sets no maximum (no limit without the owner's say, Q91); a value past what a duration can hold
+        # is refused here with the rest of the settings instead of failing the run (PR# 159 - qualys-tap review).
+        raise SettingsError("complete_read_interval_hours is larger than a duration can hold") from None
     networks = data["networks"]
     return Subscription(
         instance_name=instance_name,
@@ -310,7 +316,7 @@ def subscription_from_settings(settings: Mapping[str, Any], instance_name: str) 
         _networks=(networks["default"], tuple(sorted((networks.get("vpcs") or {}).items()))) if networks["mode"] == "declared" else None,
         account_source=data["account"]["source"],
         aws_network_owner=data["integrations"]["aws_network_owner"],
-        complete_read_interval=timedelta(hours=data["complete_read_interval_hours"]),
+        complete_read_interval=complete_read_interval,
         absence_retires=data["absence_retires"],
         ignored_leaves_open_set=data["ignored_leaves_open_set"],
     )

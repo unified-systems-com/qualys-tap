@@ -205,6 +205,11 @@ class TestSettings:
         with pytest.raises(cred.SettingsError, match="complete_read_interval_hours"):
             cred.subscription_from_settings(_settings(complete_read_interval_hours=bad), "acme-prod")
 
+    def test_an_interval_past_what_a_duration_holds_is_refused_as_a_setting(self) -> None:
+        # No ceiling is set (Q91), so a valid integer can still overflow timedelta: a settings refusal, not a crash.
+        with pytest.raises(cred.SettingsError, match="complete_read_interval_hours"):
+            cred.subscription_from_settings(_settings(complete_read_interval_hours=10**20), "acme-prod")
+
     def test_the_interval_is_required(self) -> None:
         settings = {k: v for k, v in _settings().items() if k != "complete_read_interval_hours"}
         with pytest.raises(cred.SettingsError, match="required"):

@@ -130,6 +130,16 @@ class TestAbsentHost:
         _load(_body(), 21, absence=True)
         assert QualysSubscription.objects.get(subscription_key=KEY).complete_read_due is None
 
+    @pytest.mark.spec("req-qualys-states-12")
+    def test_a_complete_read_clears_the_due_read_after_absence_is_switched_off(self) -> None:
+        # An operator opts out while a returning host has made a complete read due: that read still clears it.
+        _load(_body(), 18)
+        _load((FIXTURES / "hld-documented.xml").read_bytes(), 19, absence=True)
+        _load(_body(), 20, kind=WINDOW, absence=True)
+        assert QualysSubscription.objects.get(subscription_key=KEY).complete_read_due is True
+        _load(_body(), 21)
+        assert QualysSubscription.objects.get(subscription_key=KEY).complete_read_due is None
+
 
 @pytest.mark.django_db
 class TestIgnored:

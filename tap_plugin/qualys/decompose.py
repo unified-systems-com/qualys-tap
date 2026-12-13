@@ -963,6 +963,9 @@ def decompose(run: Run, pages: list[DetectionPage], kb_pages: list[KnowledgeBase
 
     if fully_complete:
         sub_node["node"]["last_complete_read_at"] = run.read_at.isoformat()
+        # A fully complete read is the read a returning host made due, whether or not absence_retires is still on;
+        # clearing it only in _absence left it set for good after an operator opted out (PR# 159 - qualys-tap review).
+        sub_node["node"]["complete_read_due"] = None
         for host_id, stored in sorted(grid.current_hosts(key).items()):
             if host_id in seen_hosts:
                 continue

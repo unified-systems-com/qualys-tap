@@ -76,14 +76,14 @@ class TestHostKey:
 
     def test_the_ecosystem_comes_from_the_os_and_never_from_a_guess(self) -> None:
         software = [{"name": "openssl", "version": "3.0.2-0ubuntu1.15"}, {"name": "tzdata", "version": "1:2024a-0ubuntu0.22.04"}]
-        assert shared_host.packages_of(software, "Ubuntu 22.04.4 LTS") == [("deb", "openssl", "3.0.2-0ubuntu1.15")]  # an epoch is ambiguous
+        assert shared_host.packages_of(software, "Ubuntu 22.04.4 LTS") == [("deb", "ubuntu", "openssl", "3.0.2-0ubuntu1.15")]  # an epoch is ambiguous
         assert shared_host.packages_of(software, "Windows Server 2019") == []
 
     @pytest.mark.spec("req-qualys-parsers-6")
     def test_an_rpm_is_keyed_without_its_architecture(self) -> None:
         # The same package node the detection link names (#117).
         software = [{"name": "kernel", "version": "6.1.176-221.360.amzn2023.x86_64"}, {"name": "tzdata", "version": "2024a-1.amzn2023.noarch"}]
-        assert shared_host.packages_of(software, "Amazon Linux 2023") == [("rpm", "kernel", "6.1.176-221.360.amzn2023"), ("rpm", "tzdata", "2024a-1.amzn2023")]
+        assert shared_host.packages_of(software, "Amazon Linux 2023") == [("rpm", "amzn", "kernel", "6.1.176-221.360.amzn2023"), ("rpm", "amzn", "tzdata", "2024a-1.amzn2023")]
 
 
 @pytest.mark.django_db
@@ -94,9 +94,9 @@ class TestOnTheGrid:
         host = _shared_host()
         assert host is not None and host.kind is None  # key fields only: the shared-fact rule
         assert host.entity.natural_key == f"aws-ec2|{INSTANCE}"  # the host type is the key's dimension, not a column
-        assert _installs() == {(INSTANCE, "openssl 3.0.2-0ubuntu1.15"), (INSTANCE, "bash 5.1-6ubuntu1")}
+        assert _installs() == {(INSTANCE, "openssl 3.0.2-0ubuntu1.15 (ubuntu)"), (INSTANCE, "bash 5.1-6ubuntu1 (ubuntu)")}
         package = get_model_class("computing_core__package").objects.get(name="openssl")
-        assert (package.ecosystem, package.version) == ("deb", "3.0.2-0ubuntu1.15")
+        assert (package.ecosystem, package.distro, package.version) == ("deb", "ubuntu", "3.0.2-0ubuntu1.15")
         qualys = QualysHost.objects.get(subscription_key=KEY, host_id="1001")
         assert Edge.objects.filter(edge_type=shared_host.TRACKS_HOST, from_entity_id=qualys.entity_id, to_entity_id=host.entity_id).exists()
         counters = QualysScanRun.objects.get(subscription_key=KEY).counters
@@ -111,7 +111,7 @@ class TestOnTheGrid:
         _collector(monkeypatch, _router(software)).run()  # a refused batch raises here
         assert QualysScanRun.objects.get(subscription_key=KEY).counters["packages_created"] == 3  # openssl, bash, webkit2gtk
         assert get_model_class("computing_core__package").objects.filter(name="webkit2gtk").count() == 1
-        assert (INSTANCE, "webkit2gtk 2.44.2-1~deb12u1") in _installs()
+        assert (INSTANCE, "webkit2gtk 2.44.2-1~deb12u1 (ubuntu)") in _installs()
 
     @pytest.mark.spec("req-qualys-installed-software-2")
     def test_a_host_another_plugin_holds_is_linked_and_never_rewritten(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -119,7 +119,7 @@ class TestOnTheGrid:
         _collector(monkeypatch, _router()).run()
         host = _shared_host()
         assert (host.name, host.kind) == ("web-1", "virtual_machine")
-        assert _installs() == {("web-1", "openssl 3.0.2-0ubuntu1.15"), ("web-1", "bash 5.1-6ubuntu1")}
+        assert _installs() == {("web-1", "openssl 3.0.2-0ubuntu1.15 (ubuntu)"), ("web-1", "bash 5.1-6ubuntu1 (ubuntu)")}
         assert QualysScanRun.objects.get(subscription_key=KEY).counters["shared_hosts_created"] == 1  # only the page's other host
 
     @pytest.mark.spec("req-qualys-installed-software-2")
@@ -219,6 +219,17 @@ class TestHeldKeys:
         _hold_host(name="web-1")
         monkeypatch.setattr(model, "NATURAL_KEY", (key_dimensions.HOST_TYPE_ENTRY,))
         assert GridStore().held_keys(shared_host.HOST_TYPE, {("aws-ec2",), ("machine-id",)}) == {("aws-ec2",)}
+
+
+    @pytest.mark.spec("req-qualys-parsers-7")
+    def test_a_held_package_is_found_only_under_its_own_distro(self) -> None:
+        from tap_plugin.qualys.store import GridStore
+
+        held = {"ecosystem": "deb", "distro": "debian", "name": "openssl", "version": "3.0.11-1"}
+        assert create_node("computing_core__package", held).success
+        debian, ubuntu = ("deb", "debian", "openssl", "3.0.11-1"), ("deb", "ubuntu", "openssl", "3.0.11-1")
+        # One name and version under two distributions is two packages: Ubuntu's is absent, so a run creates it.
+        assert GridStore().held_packages({debian, ubuntu}) == {debian}
 
 
 @pytest.mark.spec("req-qualys-installed-software-8")

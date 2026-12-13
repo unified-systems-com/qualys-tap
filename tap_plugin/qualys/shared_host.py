@@ -7,8 +7,9 @@ Q7a/Q8a, 2026-12-10; req-qualys-found-on). Where the host asset search returned 
 (``req-qualys-host-assets``), the run also writes ``INSTALLS_PACKAGE__computing_core`` to each package Qualys reports
 installed, the package created with its key fields where absent, and the host's interfaces, addresses and ports.
 
-The package's ecosystem comes from the host's OS, by the same rule the package-table parser uses (Debian and
-Ubuntu ``deb``, RPM distributions ``rpm``). An OS it cannot place writes no package, never a guessed one.
+The package's ecosystem and distro come from the host's OS, by the same rule the package-table parser uses (Debian
+and Ubuntu ``deb``, RPM distributions ``rpm``, the distro the os-release ID, req-qualys-parsers-7). An OS it cannot
+place, or one that names no single distribution, writes no package, never a guessed one.
 
 The host's identity is decided in :func:`host_key` alone: computing_core's ``(tap.computing.host_type, stable_id)``,
 the host type an identity dimension on the envelope, never a payload field (form 3, unified-systems-com/tap#1355).
@@ -27,7 +28,7 @@ from typing import Any, Protocol
 from tap_plugin.computing_core import key_dimensions
 from tap_plugin.computing_core.addresses import host_scoped_kind
 from tap_plugin.qualys import neutral
-from tap_plugin.qualys.parsers.package_table import _unambiguous, ecosystem_of, package_version
+from tap_plugin.qualys.parsers.package_table import _unambiguous, package_version, platform_of
 
 from tap_grid.natural_key import encode_key_part
 
@@ -54,7 +55,7 @@ _INSTANCE = re.compile(r"i-[0-9a-f]{8}(?:[0-9a-f]{9})?")
 class HostView(Protocol):
     def held_keys(self, entity_type: str, keys: Iterable[tuple[str, ...]]) -> set[tuple[str, ...]] | None: ...
 
-    def held_packages(self, keys: Iterable[tuple[str, str, str]]) -> set[tuple[str, str, str]]: ...
+    def held_packages(self, keys: Iterable[neutral.PackageKey]) -> set[neutral.PackageKey]: ...
 
     def default_dimensions(self, entity_type: str) -> dict[str, str]: ...
 
@@ -244,14 +245,14 @@ def _vpc_of(host: dict[str, Any]) -> str | None:
     return value if isinstance(value, str) and _VPC.fullmatch(value) else None
 
 
-def packages_of(software: list[dict[str, Any]] | None, os_name: Any) -> list[tuple[str, str, str]]:
-    """The packages a host's software list names, keyed only where the ecosystem and the version are unambiguous."""
-    ecosystem = ecosystem_of(os_name)
+def packages_of(software: list[dict[str, Any]] | None, os_name: Any) -> list[neutral.PackageKey]:
+    """The packages a host's software list names, keyed only where the ecosystem, distro and version are unambiguous."""
+    ecosystem, distro = platform_of(os_name)
     out = []
     for item in software or []:
         name, version = item.get("name"), item.get("version")
-        if isinstance(name, str) and isinstance(version, str) and _unambiguous(ecosystem, name, version):
-            key = (ecosystem, name, package_version(ecosystem, version))
+        if isinstance(name, str) and isinstance(version, str) and _unambiguous(ecosystem, distro, name, version):
+            key = (ecosystem, distro, name, package_version(ecosystem, version))
             if neutral.package_fits(key):
                 out.append(key)  # type: ignore[arg-type]
     return sorted(set(out))  # type: ignore[arg-type]
@@ -272,7 +273,7 @@ def build(hosts: Iterable[dict[str, Any]], assets: dict[str, dict[str, Any]], gr
     counters: dict[str, int] = {}
     # Two Qualys hosts can name one instance (a re-registered agent, a stale record): each is linked, and the
     # shared host installs what either reports (PR #87 review).
-    wanted: dict[tuple[str, str], tuple[list[str], set[tuple[str, str, str]]]] = {}
+    wanted: dict[tuple[str, str], tuple[list[str], set[neutral.PackageKey]]] = {}
     names: dict[tuple[str, str], str] = {}
     software_read: set[tuple[str, str]] = set()
     interfaces: dict[tuple[str, str], dict[str, str | None]] = {}

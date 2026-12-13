@@ -40,7 +40,6 @@ from tap_plugin.qualys.models.tag import QualysTag
 from tap_plugin.qualys.parse import DetectionPage, KnowledgeBasePage
 from tap_plugin.qualys.read_kind import COMPLETE, NARROWER, WINDOW
 
-
 #: The three reasons a detection is withdrawn (models.detection.WITHDRAWAL_REASONS).
 ABSENT, HOST_ABSENT, IGNORED_IN_QUALYS = WITHDRAWAL_REASONS
 

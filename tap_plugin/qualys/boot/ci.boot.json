@@ -14,8 +14,8 @@
         "source": {
           "type": "git",
           "url": "https://github.com/unified-systems-com/computing-core-tap",
-          "rev": "v0.15.0",
-          "commit": "f04dfc167dd5d43ee03a7ad071b0484be76d0fe1"
+          "rev": "v0.16.0",
+          "commit": "6a10c19ec1b50a6d874ffcd3dfd07266f2844bb7"
         }
       },
       {

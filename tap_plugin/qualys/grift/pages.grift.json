@@ -1,0 +1,2932 @@
+{
+  "metadata": {
+    "grift_version": "1",
+    "spine_version": 2,
+    "type_versions": {
+      "USES_PANEL": 1,
+      "USES_SEARCH": 1,
+      "batch": 2,
+      "page": 1,
+      "panel": 1,
+      "search": 1
+    }
+  },
+  "_reserved": {},
+  "batches": [
+    {
+      "batch_entity": {
+        "entity_id": "01a272e5-69d3-7f83-b9ff-45386f093ad6",
+        "entity_type": "batch",
+        "name": "Qualys Pages v0.1.0",
+        "dimensions": {}
+      },
+      "batch_node": {
+        "source": "tap_plugin.qualys.grift.pages",
+        "name": "Qualys Pages v0.1.0",
+        "description": "The standard Qualys pages: vulnerabilities, hosts, one host, and collection health. Standard table, stat card and text panels over Gryphon searches; no custom panel type."
+      },
+      "nodes": [
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e2a-7474-8c80-e8584dd6a3c3",
+            "entity_type": "panel",
+            "name": "Qualys Pages",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "Qualys Pages",
+            "slug": "qualys-nav",
+            "description": "Links between the Qualys pages.",
+            "view": "tap_web/panels/html.html",
+            "config": {
+              "html": "<p><a href=\"/qualys\">Vulnerabilities</a> &middot; <a href=\"/qualys/hosts\">Hosts</a> &middot; <a href=\"/qualys/health\">Collection health</a></p>",
+              "hide_header": true
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e2c-7670-957e-95973ad85d41",
+            "entity_type": "search",
+            "name": "qualys — card-open",
+            "dimensions": {}
+          },
+          "node": {
+            "name": "qualys — card-open",
+            "description": "Detections Qualys currently reports open.",
+            "search_type": "gryphon",
+            "root": "node",
+            "definition": {
+              "query": [
+                "MATCH (d:qualys__qualys_detection) WHERE d.data.state = \"open\"",
+                "RETURN COUNT(d) AS n"
+              ]
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e2e-7cc9-b7b7-eae725fcaf2c",
+            "entity_type": "search",
+            "name": "qualys — card-severe",
+            "dimensions": {}
+          },
+          "node": {
+            "name": "qualys — card-severe",
+            "description": "Open detections Qualys rates severity 4 or 5.",
+            "search_type": "gryphon",
+            "root": "node",
+            "definition": {
+              "query": [
+                "MATCH (d:qualys__qualys_detection) WHERE d.data.state = \"open\" AND d.data.severity IN [\"4\", \"5\"]",
+                "RETURN COUNT(d) AS n"
+              ]
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e31-755a-a8a4-863d5b291cd2",
+            "entity_type": "search",
+            "name": "qualys — card-patchable",
+            "dimensions": {}
+          },
+          "node": {
+            "name": "qualys — card-patchable",
+            "description": "Open detections whose QID the knowledge base marks patchable.",
+            "search_type": "gryphon",
+            "root": "node",
+            "definition": {
+              "query": [
+                "MATCH (d:qualys__qualys_detection)-[:ABOUT_QID__qualys]->(q:qualys__qualys_qid) WHERE d.data.state = \"open\" AND q.data.patchable = \"1\"",
+                "RETURN COUNT(d) AS n"
+              ]
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e33-7dc0-a1eb-100e0d70b310",
+            "entity_type": "search",
+            "name": "qualys — card-resolved",
+            "dimensions": {}
+          },
+          "node": {
+            "name": "qualys — card-resolved",
+            "description": "Detections Qualys has reported Fixed.",
+            "search_type": "gryphon",
+            "root": "node",
+            "definition": {
+              "query": [
+                "MATCH (d:qualys__qualys_detection) WHERE d.data.state = \"resolved\"",
+                "RETURN COUNT(d) AS n"
+              ]
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e35-7530-bc5e-9884b76db198",
+            "entity_type": "search",
+            "name": "qualys — by-qid",
+            "dimensions": {}
+          },
+          "node": {
+            "name": "qualys — by-qid",
+            "description": "Open detections grouped by QID, with the number of detections.",
+            "search_type": "gryphon",
+            "root": "node",
+            "definition": {
+              "query": [
+                "MATCH (d:qualys__qualys_detection)-[:ABOUT_QID__qualys]->(q:qualys__qualys_qid) WHERE d.data.state = \"open\"",
+                "RETURN q.data.qid AS qid, q.data.title AS title, d.data.severity AS severity, q.data.category AS category, q.data.patchable AS patchable, COUNT(d) AS detections"
+              ]
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e37-7a69-a7cd-e5c0ce902756",
+            "entity_type": "search",
+            "name": "qualys — by-package",
+            "dimensions": {}
+          },
+          "node": {
+            "name": "qualys — by-package",
+            "description": "Open detections grouped by the package a parser tied them to.",
+            "search_type": "gryphon",
+            "root": "node",
+            "definition": {
+              "query": [
+                "MATCH (d:qualys__qualys_detection)-[:FOUND_IN_PACKAGE__qualys]->(p:computing_core__package) WHERE d.data.state = \"open\"",
+                "RETURN p.data.name AS package, p.data.version AS version, p.data.distro AS distro, d.data.qid AS qid, d.data.severity AS severity, COUNT(d) AS detections"
+              ]
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e39-74d4-b613-dc089279036f",
+            "entity_type": "search",
+            "name": "qualys — open-detections",
+            "dimensions": {}
+          },
+          "node": {
+            "name": "qualys — open-detections",
+            "description": "Every open detection with the host it is on.",
+            "search_type": "gryphon",
+            "root": "node",
+            "definition": {
+              "query": [
+                "MATCH (d:qualys__qualys_detection)-[:DETECTED_ON_HOST__qualys]->(h:qualys__qualys_host) WHERE d.data.state = \"open\"",
+                "RETURN d.data.qid AS qid, d.data.severity AS severity, d.data.status AS status, d.data.detection_type AS type, d.data.package_observations AS packages, d.data.first_found_datetime AS first_found, d.data.last_found_datetime AS last_found, h.name AS host, h.data.subscription_key AS subscription, h.data.host_id AS host_id"
+              ]
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e3b-7c5b-9c76-8c4c03d3cef3",
+            "entity_type": "panel",
+            "name": "Open Detections",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "Open Detections",
+            "slug": "qualys-card-open",
+            "description": "Detections Qualys currently reports.",
+            "view": "tap_web/panels/stat_card_panel.html",
+            "config": {
+              "value_field": "n",
+              "value_formatter": "integer",
+              "tone": "warn",
+              "hide_header": true,
+              "title": "Open Detections",
+              "tone_labels": {
+                "good": "",
+                "warn": "",
+                "bad": ""
+              },
+              "null_text": "not observed",
+              "tone_text": true
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e40-7311-96b3-c8796f124afe",
+            "entity_type": "panel",
+            "name": "Severity 4 Or 5",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "Severity 4 Or 5",
+            "slug": "qualys-card-severe",
+            "description": "Open detections Qualys rates 4 or 5.",
+            "view": "tap_web/panels/stat_card_panel.html",
+            "config": {
+              "value_field": "n",
+              "value_formatter": "integer",
+              "tone": "bad",
+              "hide_header": true,
+              "title": "Severity 4 Or 5",
+              "tone_labels": {
+                "good": "",
+                "warn": "",
+                "bad": ""
+              },
+              "null_text": "not observed",
+              "tone_text": true
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e44-776e-85a7-5975fed6b634",
+            "entity_type": "panel",
+            "name": "Patchable",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "Patchable",
+            "slug": "qualys-card-patchable",
+            "description": "Open detections whose QID Qualys marks patchable.",
+            "view": "tap_web/panels/stat_card_panel.html",
+            "config": {
+              "value_field": "n",
+              "value_formatter": "integer",
+              "tone": "good",
+              "hide_header": true,
+              "title": "Patchable",
+              "tone_labels": {
+                "good": "",
+                "warn": "",
+                "bad": ""
+              },
+              "null_text": "not observed",
+              "tone_text": true
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e48-7da0-8adc-27c9d8c88c9f",
+            "entity_type": "panel",
+            "name": "Resolved",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "Resolved",
+            "slug": "qualys-card-resolved",
+            "description": "Detections Qualys has reported Fixed.",
+            "view": "tap_web/panels/stat_card_panel.html",
+            "config": {
+              "value_field": "n",
+              "value_formatter": "integer",
+              "tone": "good",
+              "hide_header": true,
+              "title": "Resolved",
+              "tone_labels": {
+                "good": "",
+                "warn": "",
+                "bad": ""
+              },
+              "null_text": "not observed",
+              "tone_text": true
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e4c-796d-8fa7-a20ab8eac784",
+            "entity_type": "panel",
+            "name": "Reading These Counts",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "Reading These Counts",
+            "slug": "qualys-h-vulnerabilities",
+            "description": "Reading These Counts",
+            "view": "tap_web/panels/text_panel.html",
+            "config": {
+              "text": "Open counts the detections the latest reads still report; resolved counts those Qualys has reported Fixed. Severity is Qualys's own 1 to 5. Patchable comes from the knowledge base and counts only open detections whose QID record was returned. Qualys's detection data carries no known-exploited (CISA KEV) flag, so these pages do not show one; an absent count here is not a count of zero.",
+              "hide_header": false
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e4e-79a9-b265-4766b0b2893d",
+            "entity_type": "panel",
+            "name": "What To Fix, By QID",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "What To Fix, By QID",
+            "slug": "qualys-h-by-qid",
+            "description": "What To Fix, By QID",
+            "view": "tap_web/panels/text_panel.html",
+            "config": {
+              "text": "One row per QID with an open detection: the knowledge base's title, severity, category and whether Qualys knows a patch, and how many open detections it has. A host with a QID on two ports counts twice. Severity is the detection's; title, category and patchable come from the knowledge base and read \"no knowledge-base record\" where it returned none for the QID.",
+              "hide_header": false
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e50-7aaa-b86a-25ff09c9d0fa",
+            "entity_type": "panel",
+            "name": "Open QIDs",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "Open QIDs",
+            "slug": "qualys-by-qid",
+            "description": "Open detections by QID.",
+            "view": "tap_web/panels/table_panel.html",
+            "config": {
+              "quick_filter": true,
+              "default_page_size": 25,
+              "columns": [
+                {
+                  "field": "qid",
+                  "title": "QID",
+                  "width": 110
+                },
+                {
+                  "field": "title",
+                  "title": "Title",
+                  "widthGrow": 4,
+                  "empty_text": "no knowledge-base record"
+                },
+                {
+                  "field": "severity",
+                  "title": "Severity",
+                  "width": 110,
+                  "align": "center",
+                  "formatter": "toneBadge",
+                  "formatter_params": {
+                    "tones": {
+                      "5": "bad",
+                      "4": "bad",
+                      "3": "warn",
+                      "2": "good",
+                      "1": "good"
+                    }
+                  },
+                  "header_tooltip": "Qualys's severity, 1 to 5, as returned; no other scale is applied."
+                },
+                {
+                  "field": "category",
+                  "title": "Category",
+                  "widthGrow": 2,
+                  "empty_text": "no knowledge-base record"
+                },
+                {
+                  "field": "patchable",
+                  "title": "Patchable",
+                  "width": 120,
+                  "formatter": "toneBadge",
+                  "formatter_params": {
+                    "tones": {
+                      "1": "good",
+                      "0": "muted"
+                    },
+                    "labels": {
+                      "1": "Yes",
+                      "0": "No"
+                    }
+                  },
+                  "header_tooltip": "PATCHABLE from the Qualys knowledge base: 1 when Qualys knows a patch.",
+                  "empty_text": "no knowledge-base record"
+                },
+                {
+                  "field": "detections",
+                  "title": "Open Detections",
+                  "width": 160,
+                  "align": "right",
+                  "sorter": "number"
+                }
+              ],
+              "empty_text": "No QID has an open detection.",
+              "initial_sort": [
+                {
+                  "field": "detections",
+                  "dir": "desc"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e55-7b4b-8649-c3888720a34d",
+            "entity_type": "panel",
+            "name": "What To Fix, By Package",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "What To Fix, By Package",
+            "slug": "qualys-h-by-package",
+            "description": "What To Fix, By Package",
+            "view": "tap_web/panels/text_panel.html",
+            "config": {
+              "text": "One row per installed package and QID, where a parser read the package from Qualys's result text and was sure which one it was. Detections whose text names no package, or that no parser reads, are not here; the QID table above counts them all.",
+              "hide_header": false
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e57-72df-902b-6dd1ba96475c",
+            "entity_type": "panel",
+            "name": "Open Packages",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "Open Packages",
+            "slug": "qualys-by-package",
+            "description": "Open detections by package.",
+            "view": "tap_web/panels/table_panel.html",
+            "config": {
+              "quick_filter": true,
+              "default_page_size": 25,
+              "columns": [
+                {
+                  "field": "package",
+                  "title": "Package",
+                  "widthGrow": 2
+                },
+                {
+                  "field": "version",
+                  "title": "Installed",
+                  "width": 200
+                },
+                {
+                  "field": "distro",
+                  "title": "Distribution",
+                  "width": 130
+                },
+                {
+                  "field": "qid",
+                  "title": "QID",
+                  "width": 110
+                },
+                {
+                  "field": "severity",
+                  "title": "Severity",
+                  "width": 110,
+                  "align": "center",
+                  "formatter": "toneBadge",
+                  "formatter_params": {
+                    "tones": {
+                      "5": "bad",
+                      "4": "bad",
+                      "3": "warn",
+                      "2": "good",
+                      "1": "good"
+                    }
+                  },
+                  "header_tooltip": "Qualys's severity, 1 to 5, as returned; no other scale is applied."
+                },
+                {
+                  "field": "detections",
+                  "title": "Open Detections",
+                  "width": 160,
+                  "align": "right",
+                  "sorter": "number"
+                }
+              ],
+              "empty_text": "No open detection is tied to a package.",
+              "initial_sort": [
+                {
+                  "field": "detections",
+                  "dir": "desc"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e5b-790d-9e9d-6d22afb7cbe1",
+            "entity_type": "panel",
+            "name": "Where It Is",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "Where It Is",
+            "slug": "qualys-h-open-detections",
+            "description": "Where It Is",
+            "view": "tap_web/panels/text_panel.html",
+            "config": {
+              "text": "One row per open detection: the QID, the host it is on and the packages a parser read from its result text, with the version Qualys says fixes each. Click a host for everything Qualys holds about it.",
+              "hide_header": false
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e5d-75ef-8d58-5c57d5321021",
+            "entity_type": "panel",
+            "name": "Open Detections",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "Open Detections",
+            "slug": "qualys-open-detections",
+            "description": "Every open detection.",
+            "view": "tap_web/panels/table_panel.html",
+            "config": {
+              "quick_filter": true,
+              "default_page_size": 25,
+              "columns": [
+                {
+                  "field": "host",
+                  "title": "Host",
+                  "widthGrow": 2,
+                  "formatter": "link",
+                  "formatter_params": {
+                    "href_template": "/qualys/host?subscription={subscription}&host_id={host_id}",
+                    "external": false,
+                    "style": "plain"
+                  }
+                },
+                {
+                  "field": "qid",
+                  "title": "QID",
+                  "width": 110
+                },
+                {
+                  "field": "severity",
+                  "title": "Severity",
+                  "width": 110,
+                  "align": "center",
+                  "formatter": "toneBadge",
+                  "formatter_params": {
+                    "tones": {
+                      "5": "bad",
+                      "4": "bad",
+                      "3": "warn",
+                      "2": "good",
+                      "1": "good"
+                    }
+                  },
+                  "header_tooltip": "Qualys's severity, 1 to 5, as returned; no other scale is applied."
+                },
+                {
+                  "field": "status",
+                  "title": "Status",
+                  "width": 120,
+                  "header_tooltip": "Qualys's STATUS: New, Active or Re-Opened."
+                },
+                {
+                  "field": "packages",
+                  "title": "Package",
+                  "widthGrow": 2,
+                  "formatter": "linkList",
+                  "formatter_params": {
+                    "label_field": "name"
+                  },
+                  "header_tooltip": "The packages a parser read from this detection's result text, by name. A dash: no parser read one, or Qualys's text names none."
+                },
+                {
+                  "field": "packages",
+                  "title": "Installed",
+                  "width": 170,
+                  "formatter": "linkList",
+                  "formatter_params": {
+                    "label_field": "installed_version"
+                  }
+                },
+                {
+                  "field": "packages",
+                  "title": "Fixed In",
+                  "width": 170,
+                  "formatter": "linkList",
+                  "formatter_params": {
+                    "label_field": "required_version"
+                  },
+                  "header_tooltip": "The version Qualys's result text says fixes it, where a parser read one. A dash is not 'no fix': the text named none, or no parser read it."
+                },
+                {
+                  "field": "last_found",
+                  "title": "Last Found",
+                  "width": 190,
+                  "formatter": "datetime"
+                }
+              ],
+              "empty_text": "Qualys reports no open detection."
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e62-7ed8-98c6-49b9360ea8bb",
+            "entity_type": "page",
+            "name": "Qualys Vulnerabilities",
+            "dimensions": {}
+          },
+          "node": {
+            "name": "Qualys Vulnerabilities",
+            "slug": "/qualys",
+            "description": "What Qualys currently reports: four counts, then the open detections by QID, by package and by host. Click a host for its detail.",
+            "layout": {
+              "columns": {
+                "col-1": {
+                  "width": "12fr",
+                  "band": 1,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "qualys-nav",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-2": {
+                  "width": "compact",
+                  "band": 2,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "qualys-card-open",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-3": {
+                  "width": "compact",
+                  "band": 2,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "qualys-card-severe",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-4": {
+                  "width": "compact",
+                  "band": 2,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "qualys-card-patchable",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-5": {
+                  "width": "compact",
+                  "band": 2,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "qualys-card-resolved",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-6": {
+                  "width": "12fr",
+                  "band": 3,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "qualys-h-vulnerabilities",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-7": {
+                  "width": "12fr",
+                  "band": 4,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "qualys-h-by-qid",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-8": {
+                  "width": "12fr",
+                  "band": 5,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "qualys-by-qid",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-9": {
+                  "width": "12fr",
+                  "band": 6,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "qualys-h-by-package",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-10": {
+                  "width": "12fr",
+                  "band": 7,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "qualys-by-package",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-11": {
+                  "width": "12fr",
+                  "band": 8,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "qualys-h-open-detections",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-12": {
+                  "width": "12fr",
+                  "band": 9,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "qualys-open-detections",
+                      "height": "auto"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e7d-71b1-9835-70a189c486bf",
+            "entity_type": "search",
+            "name": "qualys — card-hosts",
+            "dimensions": {}
+          },
+          "node": {
+            "name": "qualys — card-hosts",
+            "description": "Hosts Qualys currently reports.",
+            "search_type": "gryphon",
+            "root": "node",
+            "definition": {
+              "query": [
+                "MATCH (h:qualys__qualys_host) WHERE h.data.state = \"current\"",
+                "RETURN COUNT(h) AS n"
+              ]
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e7f-7ce4-8676-fee87a2ccfab",
+            "entity_type": "search",
+            "name": "qualys — card-hosts-withdrawn",
+            "dimensions": {}
+          },
+          "node": {
+            "name": "qualys — card-hosts-withdrawn",
+            "description": "Hosts a complete read no longer reports.",
+            "search_type": "gryphon",
+            "root": "node",
+            "definition": {
+              "query": [
+                "MATCH (h:qualys__qualys_host) WHERE h.data.state = \"withdrawn\"",
+                "RETURN COUNT(h) AS n"
+              ]
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e81-7b7e-b6db-c03355604957",
+            "entity_type": "search",
+            "name": "qualys — hosts",
+            "dimensions": {}
+          },
+          "node": {
+            "name": "qualys — hosts",
+            "description": "Every host Qualys reported.",
+            "search_type": "gryphon",
+            "root": "node",
+            "definition": {
+              "query": [
+                "MATCH (h:qualys__qualys_host)",
+                "RETURN h.name AS host, h.data.subscription_key AS subscription, h.data.host_id AS host_id, h.data.ip AS ip, h.data.os AS os, h.data.tracking_method AS tracking, h.data.cloud_resource_id AS cloud_resource, h.data.last_scan_at AS last_scan, h.data.state AS state ORDER BY host ASC"
+              ]
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e83-7eb2-9d8d-bcb07c45567a",
+            "entity_type": "search",
+            "name": "qualys — host-counts",
+            "dimensions": {}
+          },
+          "node": {
+            "name": "qualys — host-counts",
+            "description": "Hosts with at least one open detection, and how many.",
+            "search_type": "gryphon",
+            "root": "node",
+            "definition": {
+              "query": [
+                "MATCH (d:qualys__qualys_detection)-[:DETECTED_ON_HOST__qualys]->(h:qualys__qualys_host) WHERE d.data.state = \"open\"",
+                "RETURN h.name AS host, h.data.subscription_key AS subscription, h.data.host_id AS host_id, COUNT(d) AS detections"
+              ]
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e85-769e-af2f-3a05ceeaccbf",
+            "entity_type": "panel",
+            "name": "Hosts",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "Hosts",
+            "slug": "qualys-card-hosts",
+            "description": "Hosts Qualys currently reports.",
+            "view": "tap_web/panels/stat_card_panel.html",
+            "config": {
+              "value_field": "n",
+              "value_formatter": "integer",
+              "tone": "warn",
+              "hide_header": true,
+              "title": "Hosts",
+              "tone_labels": {
+                "good": "",
+                "warn": "",
+                "bad": ""
+              },
+              "null_text": "not observed",
+              "tone_text": true
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e89-7a05-ac76-8c21ddedcc24",
+            "entity_type": "panel",
+            "name": "No Longer Reported",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "No Longer Reported",
+            "slug": "qualys-card-hosts-withdrawn",
+            "description": "Hosts a complete read no longer reports.",
+            "view": "tap_web/panels/stat_card_panel.html",
+            "config": {
+              "value_field": "n",
+              "value_formatter": "integer",
+              "tone": "warn",
+              "hide_header": true,
+              "title": "No Longer Reported",
+              "tone_labels": {
+                "good": "",
+                "warn": "",
+                "bad": ""
+              },
+              "null_text": "not observed",
+              "tone_text": true
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e8e-7d37-afac-b54066324c06",
+            "entity_type": "panel",
+            "name": "Hosts",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "Hosts",
+            "slug": "qualys-h-hosts",
+            "description": "Hosts",
+            "view": "tap_web/panels/text_panel.html",
+            "config": {
+              "text": "Every host Qualys has reported in this collection's scope. Current means the latest complete read still reports it; withdrawn means a complete read of the standing scope no longer did. Last scan is Qualys's LAST_SCAN_DATETIME; a blank means Qualys returned none.",
+              "hide_header": false
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e90-7b1d-bd56-66cd1bb52590",
+            "entity_type": "panel",
+            "name": "Hosts",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "Hosts",
+            "slug": "qualys-hosts",
+            "description": "Every Qualys host.",
+            "view": "tap_web/panels/table_panel.html",
+            "config": {
+              "quick_filter": true,
+              "default_page_size": 25,
+              "columns": [
+                {
+                  "field": "host",
+                  "title": "Host",
+                  "widthGrow": 2,
+                  "formatter": "link",
+                  "formatter_params": {
+                    "href_template": "/qualys/host?subscription={subscription}&host_id={host_id}",
+                    "external": false,
+                    "style": "plain"
+                  }
+                },
+                {
+                  "field": "state",
+                  "title": "State",
+                  "width": 120,
+                  "formatter": "toneBadge",
+                  "formatter_params": {
+                    "tones": {
+                      "current": "good",
+                      "withdrawn": "muted"
+                    }
+                  }
+                },
+                {
+                  "field": "ip",
+                  "title": "IP",
+                  "width": 150
+                },
+                {
+                  "field": "os",
+                  "title": "Operating System",
+                  "widthGrow": 2
+                },
+                {
+                  "field": "tracking",
+                  "title": "Tracked By",
+                  "width": 130,
+                  "header_tooltip": "Qualys's TRACKING_METHOD, such as AGENT, IP or EC2."
+                },
+                {
+                  "field": "last_scan",
+                  "title": "Last Scan",
+                  "width": 190,
+                  "formatter": "datetime"
+                }
+              ],
+              "empty_text": "Qualys has reported no host."
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e95-7ddb-bbd0-282eb3b7c50b",
+            "entity_type": "panel",
+            "name": "Hosts With Open Detections",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "Hosts With Open Detections",
+            "slug": "qualys-h-host-counts",
+            "description": "Hosts With Open Detections",
+            "view": "tap_web/panels/text_panel.html",
+            "config": {
+              "text": "Hosts with at least one open detection, and how many. A host missing from this table has none open, or was never reported; the table above says which.",
+              "hide_header": false
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e97-714f-869f-b5443738f7a4",
+            "entity_type": "panel",
+            "name": "Open Detections By Host",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "Open Detections By Host",
+            "slug": "qualys-host-counts",
+            "description": "Open detection counts per host.",
+            "view": "tap_web/panels/table_panel.html",
+            "config": {
+              "quick_filter": true,
+              "default_page_size": 25,
+              "columns": [
+                {
+                  "field": "host",
+                  "title": "Host",
+                  "widthGrow": 2,
+                  "formatter": "link",
+                  "formatter_params": {
+                    "href_template": "/qualys/host?subscription={subscription}&host_id={host_id}",
+                    "external": false,
+                    "style": "plain"
+                  }
+                },
+                {
+                  "field": "detections",
+                  "title": "Open Detections",
+                  "width": 160,
+                  "align": "right",
+                  "sorter": "number"
+                }
+              ],
+              "empty_text": "No host has an open detection.",
+              "initial_sort": [
+                {
+                  "field": "detections",
+                  "dir": "desc"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e9b-759b-a55a-0f580ba6b98e",
+            "entity_type": "page",
+            "name": "Qualys Hosts",
+            "dimensions": {}
+          },
+          "node": {
+            "name": "Qualys Hosts",
+            "slug": "/qualys/hosts",
+            "description": "Every host Qualys reports, how it is tracked and when it was last scanned, and which carry open detections. Click a host for its detail.",
+            "layout": {
+              "columns": {
+                "col-1": {
+                  "width": "12fr",
+                  "band": 1,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "qualys-nav",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-2": {
+                  "width": "compact",
+                  "band": 2,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "qualys-card-hosts",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-3": {
+                  "width": "compact",
+                  "band": 2,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "qualys-card-hosts-withdrawn",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-4": {
+                  "width": "12fr",
+                  "band": 3,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "qualys-h-hosts",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-5": {
+                  "width": "12fr",
+                  "band": 4,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "qualys-hosts",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-6": {
+                  "width": "12fr",
+                  "band": 5,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "qualys-h-host-counts",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-7": {
+                  "width": "12fr",
+                  "band": 6,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "qualys-host-counts",
+                      "height": "auto"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8eab-756f-9dd2-803f6b30d711",
+            "entity_type": "search",
+            "name": "qualys — host-identity",
+            "dimensions": {}
+          },
+          "node": {
+            "name": "qualys — host-identity",
+            "description": "The selected host as Qualys records it.",
+            "search_type": "gryphon",
+            "root": "node",
+            "definition": {
+              "query": [
+                "MATCH (h:qualys__qualys_host) WHERE h.data.subscription_key = $subscription AND h.data.host_id = $host_id",
+                "RETURN h.name AS host, h.data.state AS state, h.data.ip AS ip, h.data.dns AS dns, h.data.os AS os, h.data.tracking_method AS tracking, h.data.cloud_provider AS cloud, h.data.cloud_resource_id AS cloud_resource, h.data.last_scan_at AS last_scan, h.data.last_vm_auth_scanned_at AS last_auth_scan"
+              ]
+            },
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "subscription": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The subscription_key of the Qualys subscription that reported the host."
+                },
+                "host_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Qualys's host ID, as returned."
+                }
+              },
+              "required": [
+                "subscription",
+                "host_id"
+              ],
+              "description": "Selects one Qualys host. A host ID is unique only within its subscription."
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8ead-75bf-a35b-f490c6a18335",
+            "entity_type": "search",
+            "name": "qualys — host-detections",
+            "dimensions": {}
+          },
+          "node": {
+            "name": "qualys — host-detections",
+            "description": "Every detection on the selected host, open, resolved and withdrawn.",
+            "search_type": "gryphon",
+            "root": "node",
+            "definition": {
+              "query": [
+                "MATCH (d:qualys__qualys_detection)-[:DETECTED_ON_HOST__qualys]->(h:qualys__qualys_host) WHERE h.data.subscription_key = $subscription AND h.data.host_id = $host_id",
+                "RETURN d.data.qid AS qid, d.data.state AS state, d.data.severity AS severity, d.data.status AS status, d.data.port AS port, d.data.package_observations AS packages, d.data.first_found_datetime AS first_found, d.data.last_found_datetime AS last_found"
+              ]
+            },
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "subscription": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The subscription_key of the Qualys subscription that reported the host."
+                },
+                "host_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Qualys's host ID, as returned."
+                }
+              },
+              "required": [
+                "subscription",
+                "host_id"
+              ],
+              "description": "Selects one Qualys host. A host ID is unique only within its subscription."
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8eb0-753a-ab82-e0946fb39815",
+            "entity_type": "search",
+            "name": "qualys — host-packages",
+            "dimensions": {}
+          },
+          "node": {
+            "name": "qualys — host-packages",
+            "description": "The packages computing_core's host record lists for the selected Qualys host.",
+            "search_type": "gryphon",
+            "root": "node",
+            "definition": {
+              "query": [
+                "MATCH (h:qualys__qualys_host)-[:TRACKS_HOST__qualys]->(c:computing_core__host)-[:INSTALLS_PACKAGE__computing_core]->(p:computing_core__package) WHERE h.data.subscription_key = $subscription AND h.data.host_id = $host_id",
+                "RETURN p.data.name AS package, p.data.version AS version, p.data.distro AS distro, p.data.ecosystem AS ecosystem"
+              ]
+            },
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "subscription": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The subscription_key of the Qualys subscription that reported the host."
+                },
+                "host_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Qualys's host ID, as returned."
+                }
+              },
+              "required": [
+                "subscription",
+                "host_id"
+              ],
+              "description": "Selects one Qualys host. A host ID is unique only within its subscription."
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8eb2-75c5-bde4-0b5c35f6ba6b",
+            "entity_type": "panel",
+            "name": "Host",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "Host",
+            "slug": "qualys-host-identity",
+            "description": "The selected host as Qualys records it.",
+            "view": "tap_web/panels/table_panel.html",
+            "config": {
+              "quick_filter": false,
+              "default_page_size": 1,
+              "columns": [
+                {
+                  "field": "host",
+                  "title": "Host",
+                  "widthGrow": 2
+                },
+                {
+                  "field": "state",
+                  "title": "State",
+                  "width": 120,
+                  "formatter": "toneBadge",
+                  "formatter_params": {
+                    "tones": {
+                      "current": "good",
+                      "withdrawn": "muted"
+                    }
+                  }
+                },
+                {
+                  "field": "ip",
+                  "title": "IP",
+                  "width": 150
+                },
+                {
+                  "field": "os",
+                  "title": "Operating System",
+                  "widthGrow": 2
+                },
+                {
+                  "field": "tracking",
+                  "title": "Tracked By",
+                  "width": 130
+                },
+                {
+                  "field": "cloud_resource",
+                  "title": "Cloud Resource",
+                  "widthGrow": 2
+                },
+                {
+                  "field": "last_scan",
+                  "title": "Last Scan",
+                  "width": 190,
+                  "formatter": "datetime"
+                },
+                {
+                  "field": "last_auth_scan",
+                  "title": "Last Authenticated Scan",
+                  "width": 210,
+                  "formatter": "datetime"
+                }
+              ],
+              "empty_text": "Qualys holds no host with this subscription and host ID. Open a host from the Hosts page.",
+              "chrome": "minimal"
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8eb6-7722-9da4-a70d201ad8fd",
+            "entity_type": "panel",
+            "name": "Detections",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "Detections",
+            "slug": "qualys-h-host-detections",
+            "description": "Detections",
+            "view": "tap_web/panels/text_panel.html",
+            "config": {
+              "text": "Every detection Qualys has reported on this host. Open means the latest read still reports it; resolved means Qualys reported it Fixed; withdrawn means it left the open set without a fix. Packages and the version that fixes each come from the result text, where a parser read them.",
+              "hide_header": false
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8eb8-7062-9190-a6ebc1a0655b",
+            "entity_type": "panel",
+            "name": "Detections On This Host",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "Detections On This Host",
+            "slug": "qualys-host-detections",
+            "description": "Every detection on the selected host.",
+            "view": "tap_web/panels/table_panel.html",
+            "config": {
+              "quick_filter": true,
+              "default_page_size": 25,
+              "columns": [
+                {
+                  "field": "qid",
+                  "title": "QID",
+                  "width": 110
+                },
+                {
+                  "field": "state",
+                  "title": "State",
+                  "width": 120,
+                  "formatter": "toneBadge",
+                  "formatter_params": {
+                    "tones": {
+                      "open": "warn",
+                      "resolved": "good",
+                      "withdrawn": "muted"
+                    }
+                  },
+                  "header_tooltip": "open while Qualys reports it; resolved exactly when Qualys reports it Fixed; withdrawn when it left the open set without a fix, which only an opted-in run configuration records."
+                },
+                {
+                  "field": "severity",
+                  "title": "Severity",
+                  "width": 110,
+                  "align": "center",
+                  "formatter": "toneBadge",
+                  "formatter_params": {
+                    "tones": {
+                      "5": "bad",
+                      "4": "bad",
+                      "3": "warn",
+                      "2": "good",
+                      "1": "good"
+                    }
+                  },
+                  "header_tooltip": "Qualys's severity, 1 to 5, as returned; no other scale is applied."
+                },
+                {
+                  "field": "port",
+                  "title": "Port",
+                  "width": 90
+                },
+                {
+                  "field": "packages",
+                  "title": "Package",
+                  "widthGrow": 2,
+                  "formatter": "linkList",
+                  "formatter_params": {
+                    "label_field": "name"
+                  },
+                  "header_tooltip": "The packages a parser read from this detection's result text, by name. A dash: no parser read one, or Qualys's text names none."
+                },
+                {
+                  "field": "packages",
+                  "title": "Installed",
+                  "width": 170,
+                  "formatter": "linkList",
+                  "formatter_params": {
+                    "label_field": "installed_version"
+                  }
+                },
+                {
+                  "field": "packages",
+                  "title": "Fixed In",
+                  "width": 170,
+                  "formatter": "linkList",
+                  "formatter_params": {
+                    "label_field": "required_version"
+                  },
+                  "header_tooltip": "The version Qualys's result text says fixes it, where a parser read one. A dash is not 'no fix': the text named none, or no parser read it."
+                },
+                {
+                  "field": "last_found",
+                  "title": "Last Found",
+                  "width": 190,
+                  "formatter": "datetime"
+                }
+              ],
+              "empty_text": "No detection is recorded on this host."
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8ebc-7f25-bdcc-d43f6711b2d0",
+            "entity_type": "panel",
+            "name": "Installed Packages",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "Installed Packages",
+            "slug": "qualys-h-host-packages",
+            "description": "Installed Packages",
+            "view": "tap_web/panels/text_panel.html",
+            "config": {
+              "text": "Every package the grid's record of this machine lists, by name, version and distribution. Qualys reports installed software for agent-tracked hosts; another collector of the same machine may add packages here too. An empty table means none was read, not that none is installed.",
+              "hide_header": false
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8ebe-72d4-992b-c2389c53950b",
+            "entity_type": "panel",
+            "name": "Installed Packages",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "Installed Packages",
+            "slug": "qualys-host-packages",
+            "description": "Packages on the selected host.",
+            "view": "tap_web/panels/table_panel.html",
+            "config": {
+              "quick_filter": true,
+              "default_page_size": 50,
+              "columns": [
+                {
+                  "field": "package",
+                  "title": "Package",
+                  "widthGrow": 2
+                },
+                {
+                  "field": "version",
+                  "title": "Version",
+                  "width": 220
+                },
+                {
+                  "field": "distro",
+                  "title": "Distribution",
+                  "width": 140
+                },
+                {
+                  "field": "ecosystem",
+                  "title": "Ecosystem",
+                  "width": 120
+                }
+              ],
+              "empty_text": "No installed package is recorded for this host."
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8ec2-7838-922f-c75673ecaf1e",
+            "entity_type": "page",
+            "name": "Qualys Host",
+            "dimensions": {}
+          },
+          "node": {
+            "name": "Qualys Host",
+            "slug": "/qualys/host",
+            "description": "One host: what Qualys records about it, every detection on it and its installed packages. Open it from the Hosts or Vulnerabilities page.",
+            "layout": {
+              "columns": {
+                "col-1": {
+                  "width": "12fr",
+                  "band": 1,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "qualys-nav",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-2": {
+                  "width": "12fr",
+                  "band": 2,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "qualys-host-identity",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-3": {
+                  "width": "12fr",
+                  "band": 3,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "qualys-h-host-detections",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-4": {
+                  "width": "12fr",
+                  "band": 4,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "qualys-host-detections",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-5": {
+                  "width": "12fr",
+                  "band": 5,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "qualys-h-host-packages",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-6": {
+                  "width": "12fr",
+                  "band": 6,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "qualys-host-packages",
+                      "height": "auto"
+                    }
+                  }
+                }
+              }
+            },
+            "discoverable": false
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8ed1-7ca1-9f63-4e4341bcb44d",
+            "entity_type": "search",
+            "name": "qualys — runs",
+            "dimensions": {}
+          },
+          "node": {
+            "name": "qualys — runs",
+            "description": "Every collection run, newest first.",
+            "search_type": "gryphon",
+            "root": "node",
+            "definition": {
+              "query": [
+                "MATCH (r:qualys__qualys_scan_run)",
+                "RETURN r.entity_id AS id, r.data.source AS source, r.data.read_kind AS read_kind, r.data.started_at AS started, r.data.finished_at AS finished, r.data.window_start AS window_start, r.data.page_count AS pages, r.data.warnings AS warnings, r.data.scopes_not_read AS not_read ORDER BY started DESC"
+              ]
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8ed3-7a99-a40a-d098b5067466",
+            "entity_type": "search",
+            "name": "qualys — subscriptions",
+            "dimensions": {}
+          },
+          "node": {
+            "name": "qualys — subscriptions",
+            "description": "Each Qualys subscription collected from.",
+            "search_type": "gryphon",
+            "root": "node",
+            "definition": {
+              "query": [
+                "MATCH (s:qualys__qualys_subscription)",
+                "RETURN s.data.instance_name AS instance_name, s.data.last_reached_api_host AS api_host, s.data.watermark AS watermark, s.data.last_complete_read_at AS last_complete, s.data.complete_read_due AS complete_due, s.data.detection_api_version AS detection_api, s.data.knowledgebase_api_version AS kb_api"
+              ]
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8ed5-78c9-b150-afadb7cc0474",
+            "entity_type": "search",
+            "name": "qualys — card-runs",
+            "dimensions": {}
+          },
+          "node": {
+            "name": "qualys — card-runs",
+            "description": "Collection runs recorded.",
+            "search_type": "gryphon",
+            "root": "node",
+            "definition": {
+              "query": [
+                "MATCH (r:qualys__qualys_scan_run)",
+                "RETURN COUNT(r) AS n"
+              ]
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8ed8-7540-aab0-dc7f913fb26e",
+            "entity_type": "search",
+            "name": "qualys — card-runs-unfinished",
+            "dimensions": {}
+          },
+          "node": {
+            "name": "qualys — card-runs-unfinished",
+            "description": "Runs with no finish time.",
+            "search_type": "gryphon",
+            "root": "node",
+            "definition": {
+              "query": [
+                "MATCH (r:qualys__qualys_scan_run) WHERE r.data.finished_at IS NULL",
+                "RETURN COUNT(r) AS n"
+              ]
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8eda-7833-b896-b5e441779ed8",
+            "entity_type": "panel",
+            "name": "Runs",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "Runs",
+            "slug": "qualys-card-runs",
+            "description": "Collection runs recorded.",
+            "view": "tap_web/panels/stat_card_panel.html",
+            "config": {
+              "value_field": "n",
+              "value_formatter": "integer",
+              "tone": "good",
+              "hide_header": true,
+              "title": "Runs",
+              "tone_labels": {
+                "good": "",
+                "warn": "",
+                "bad": ""
+              },
+              "null_text": "not observed",
+              "tone_text": true
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8ede-7750-be6b-d6edd10e84c1",
+            "entity_type": "panel",
+            "name": "Not Finished",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "Not Finished",
+            "slug": "qualys-card-runs-unfinished",
+            "description": "Runs that recorded no finish time.",
+            "view": "tap_web/panels/stat_card_panel.html",
+            "config": {
+              "value_field": "n",
+              "value_formatter": "integer",
+              "tone": "bad",
+              "hide_header": true,
+              "title": "Not Finished",
+              "tone_labels": {
+                "good": "",
+                "warn": "",
+                "bad": ""
+              },
+              "null_text": "not observed",
+              "tone_text": true
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8ee2-7c51-8d47-bc075269c4aa",
+            "entity_type": "panel",
+            "name": "Collection Runs",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "Collection Runs",
+            "slug": "qualys-h-runs",
+            "description": "Collection Runs",
+            "view": "tap_web/panels/text_panel.html",
+            "config": {
+              "text": "One row per run, newest first. Source says whether it read the API live or loaded an export file; read kind says whether it was a complete read or a window since the watermark. Not Read counts the scopes the run could not read: their data here is from an earlier run or absent, never that Qualys reported nothing. Open a run for its warnings and each scope it could not read.",
+              "hide_header": false
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8ee4-7e43-8104-a1d8dbe4eb3f",
+            "entity_type": "panel",
+            "name": "Collection Runs",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "Collection Runs",
+            "slug": "qualys-runs",
+            "description": "Every run, newest first.",
+            "view": "tap_web/panels/table_panel.html",
+            "config": {
+              "quick_filter": false,
+              "default_page_size": 25,
+              "columns": [
+                {
+                  "field": "started",
+                  "title": "Started",
+                  "width": 190,
+                  "formatter": "datetime"
+                },
+                {
+                  "field": "finished",
+                  "title": "Finished",
+                  "width": 190,
+                  "formatter": "datetime",
+                  "empty_text": "not finished"
+                },
+                {
+                  "field": "source",
+                  "title": "Source",
+                  "width": 100
+                },
+                {
+                  "field": "read_kind",
+                  "title": "Read",
+                  "width": 130,
+                  "header_tooltip": "A complete read of the standing scope, or a window of what changed since the watermark."
+                },
+                {
+                  "field": "window_start",
+                  "title": "Window From",
+                  "width": 190,
+                  "formatter": "datetime",
+                  "empty_text": "complete read"
+                },
+                {
+                  "field": "pages",
+                  "title": "Pages",
+                  "width": 90,
+                  "align": "right",
+                  "sorter": "number"
+                },
+                {
+                  "field": "warnings",
+                  "title": "Warnings",
+                  "width": 110,
+                  "align": "right",
+                  "formatter": "arrayCount"
+                },
+                {
+                  "field": "not_read",
+                  "title": "Not Read",
+                  "width": 110,
+                  "align": "right",
+                  "formatter": "arrayCount"
+                },
+                {
+                  "field": "id",
+                  "title": "Record",
+                  "width": 120,
+                  "formatter": "link",
+                  "formatter_params": {
+                    "href_template": "/object/qualys__qualys_scan_run/run--{id}/",
+                    "text": "Open run",
+                    "external": false
+                  },
+                  "header_tooltip": "The run's full record, with its warnings and each scope it could not read."
+                }
+              ],
+              "empty_text": "No collection run is recorded. Nothing has been read from Qualys."
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8ee8-7b80-a83c-a3b60c13047f",
+            "entity_type": "panel",
+            "name": "Subscriptions",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "Subscriptions",
+            "slug": "qualys-h-subscriptions",
+            "description": "Subscriptions",
+            "view": "tap_web/panels/text_panel.html",
+            "config": {
+              "text": "Each Qualys subscription collected from: where it was last reached, the watermark the next window starts from, when it was last read completely and whether a complete read is due, and the API versions it answered with.",
+              "hide_header": false
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8eea-7f51-ac72-e8a93e21098d",
+            "entity_type": "panel",
+            "name": "Subscriptions",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "Subscriptions",
+            "slug": "qualys-subscriptions",
+            "description": "Each subscription.",
+            "view": "tap_web/panels/table_panel.html",
+            "config": {
+              "quick_filter": false,
+              "default_page_size": 25,
+              "columns": [
+                {
+                  "field": "instance_name",
+                  "title": "Instance",
+                  "widthGrow": 2
+                },
+                {
+                  "field": "api_host",
+                  "title": "Last Reached At",
+                  "widthGrow": 2
+                },
+                {
+                  "field": "watermark",
+                  "title": "Watermark",
+                  "width": 190,
+                  "formatter": "datetime"
+                },
+                {
+                  "field": "last_complete",
+                  "title": "Last Complete Read",
+                  "width": 190,
+                  "formatter": "datetime",
+                  "empty_text": "never"
+                },
+                {
+                  "field": "complete_due",
+                  "title": "Complete Read Due",
+                  "width": 160,
+                  "formatter": "tickCross"
+                },
+                {
+                  "field": "detection_api",
+                  "title": "Detection API",
+                  "width": 130
+                },
+                {
+                  "field": "kb_api",
+                  "title": "KB API",
+                  "width": 100
+                }
+              ],
+              "empty_text": "No Qualys subscription is recorded."
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8eee-753d-9be1-b4fa5abd4039",
+            "entity_type": "page",
+            "name": "Qualys Collection Health",
+            "dimensions": {}
+          },
+          "node": {
+            "name": "Qualys Collection Health",
+            "slug": "/qualys/health",
+            "description": "Whether the data here can be trusted: every collection run, what it read and could not, and the subscriptions collected from.",
+            "layout": {
+              "columns": {
+                "col-1": {
+                  "width": "12fr",
+                  "band": 1,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "qualys-nav",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-2": {
+                  "width": "compact",
+                  "band": 2,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "qualys-card-runs",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-3": {
+                  "width": "compact",
+                  "band": 2,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "qualys-card-runs-unfinished",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-4": {
+                  "width": "12fr",
+                  "band": 3,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "qualys-h-runs",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-5": {
+                  "width": "12fr",
+                  "band": 4,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "qualys-runs",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-6": {
+                  "width": "12fr",
+                  "band": 5,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "qualys-h-subscriptions",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-7": {
+                  "width": "12fr",
+                  "band": 6,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "qualys-subscriptions",
+                      "height": "auto"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ],
+      "edges": [
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e3e-7d18-a1f9-444463a3ce3a",
+            "entity_type": "edge",
+            "name": "Open Detections USES_SEARCH card-open",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8e3b-7c5b-9c76-8c4c03d3cef3",
+            "to_entity_id": "01a272d9-8e2c-7670-957e-95973ad85d41",
+            "edge_type": "USES_SEARCH",
+            "properties": {}
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e42-7fbe-a1f1-1027f04f3112",
+            "entity_type": "edge",
+            "name": "Severity 4 Or 5 USES_SEARCH card-severe",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8e40-7311-96b3-c8796f124afe",
+            "to_entity_id": "01a272d9-8e2e-7cc9-b7b7-eae725fcaf2c",
+            "edge_type": "USES_SEARCH",
+            "properties": {}
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e46-789b-8cf6-5f5cb92fcfad",
+            "entity_type": "edge",
+            "name": "Patchable USES_SEARCH card-patchable",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8e44-776e-85a7-5975fed6b634",
+            "to_entity_id": "01a272d9-8e31-755a-a8a4-863d5b291cd2",
+            "edge_type": "USES_SEARCH",
+            "properties": {}
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e4a-7195-9a41-fa8baee42431",
+            "entity_type": "edge",
+            "name": "Resolved USES_SEARCH card-resolved",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8e48-7da0-8adc-27c9d8c88c9f",
+            "to_entity_id": "01a272d9-8e33-7dc0-a1eb-100e0d70b310",
+            "edge_type": "USES_SEARCH",
+            "properties": {}
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e52-702e-bdd8-b7c0d30880b5",
+            "entity_type": "edge",
+            "name": "Open QIDs USES_SEARCH by-qid",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8e50-7aaa-b86a-25ff09c9d0fa",
+            "to_entity_id": "01a272d9-8e35-7530-bc5e-9884b76db198",
+            "edge_type": "USES_SEARCH",
+            "properties": {}
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e59-70e9-9ebc-dc479fedd953",
+            "entity_type": "edge",
+            "name": "Open Packages USES_SEARCH by-package",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8e57-72df-902b-6dd1ba96475c",
+            "to_entity_id": "01a272d9-8e37-7a69-a7cd-e5c0ce902756",
+            "edge_type": "USES_SEARCH",
+            "properties": {}
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e5f-798b-b71a-6414e2da716a",
+            "entity_type": "edge",
+            "name": "Open Detections USES_SEARCH open-detections",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8e5d-75ef-8d58-5c57d5321021",
+            "to_entity_id": "01a272d9-8e39-74d4-b613-dc089279036f",
+            "edge_type": "USES_SEARCH",
+            "properties": {}
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e64-7ba6-92d2-d7cf132b0d68",
+            "entity_type": "edge",
+            "name": "Qualys Vulnerabilities USES_PANEL nav",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8e62-7ed8-98c6-49b9360ea8bb",
+            "to_entity_id": "01a272d9-8e2a-7474-8c80-e8584dd6a3c3",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "qualys-nav"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e66-71cb-8d8c-718f5c8414a9",
+            "entity_type": "edge",
+            "name": "Qualys Vulnerabilities USES_PANEL card-open",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8e62-7ed8-98c6-49b9360ea8bb",
+            "to_entity_id": "01a272d9-8e3b-7c5b-9c76-8c4c03d3cef3",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "qualys-card-open"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e68-7489-abea-b0728a50e59f",
+            "entity_type": "edge",
+            "name": "Qualys Vulnerabilities USES_PANEL card-severe",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8e62-7ed8-98c6-49b9360ea8bb",
+            "to_entity_id": "01a272d9-8e40-7311-96b3-c8796f124afe",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "qualys-card-severe"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e6a-78d7-afba-85c0be7697d3",
+            "entity_type": "edge",
+            "name": "Qualys Vulnerabilities USES_PANEL card-patchable",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8e62-7ed8-98c6-49b9360ea8bb",
+            "to_entity_id": "01a272d9-8e44-776e-85a7-5975fed6b634",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "qualys-card-patchable"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e6c-72a1-936b-7d368ad996b7",
+            "entity_type": "edge",
+            "name": "Qualys Vulnerabilities USES_PANEL card-resolved",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8e62-7ed8-98c6-49b9360ea8bb",
+            "to_entity_id": "01a272d9-8e48-7da0-8adc-27c9d8c88c9f",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "qualys-card-resolved"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e6f-78c2-b847-a734ce126f70",
+            "entity_type": "edge",
+            "name": "Qualys Vulnerabilities USES_PANEL h-vulnerabilities",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8e62-7ed8-98c6-49b9360ea8bb",
+            "to_entity_id": "01a272d9-8e4c-796d-8fa7-a20ab8eac784",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "qualys-h-vulnerabilities"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e71-7b5b-80e0-ef78f5de1628",
+            "entity_type": "edge",
+            "name": "Qualys Vulnerabilities USES_PANEL h-by-qid",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8e62-7ed8-98c6-49b9360ea8bb",
+            "to_entity_id": "01a272d9-8e4e-79a9-b265-4766b0b2893d",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "qualys-h-by-qid"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e73-7674-acaf-4b632f8c1b72",
+            "entity_type": "edge",
+            "name": "Qualys Vulnerabilities USES_PANEL by-qid",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8e62-7ed8-98c6-49b9360ea8bb",
+            "to_entity_id": "01a272d9-8e50-7aaa-b86a-25ff09c9d0fa",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "qualys-by-qid"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e75-7c30-9819-636e92e2e322",
+            "entity_type": "edge",
+            "name": "Qualys Vulnerabilities USES_PANEL h-by-package",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8e62-7ed8-98c6-49b9360ea8bb",
+            "to_entity_id": "01a272d9-8e55-7b4b-8649-c3888720a34d",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "qualys-h-by-package"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e77-73b4-ab0b-4ed354b9691b",
+            "entity_type": "edge",
+            "name": "Qualys Vulnerabilities USES_PANEL by-package",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8e62-7ed8-98c6-49b9360ea8bb",
+            "to_entity_id": "01a272d9-8e57-72df-902b-6dd1ba96475c",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "qualys-by-package"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e79-7f05-8e06-d6ec9730f7ba",
+            "entity_type": "edge",
+            "name": "Qualys Vulnerabilities USES_PANEL h-open-detections",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8e62-7ed8-98c6-49b9360ea8bb",
+            "to_entity_id": "01a272d9-8e5b-790d-9e9d-6d22afb7cbe1",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "qualys-h-open-detections"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e7b-7f66-803b-175311ba328b",
+            "entity_type": "edge",
+            "name": "Qualys Vulnerabilities USES_PANEL open-detections",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8e62-7ed8-98c6-49b9360ea8bb",
+            "to_entity_id": "01a272d9-8e5d-75ef-8d58-5c57d5321021",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "qualys-open-detections"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e87-7aaa-81fb-4717f283068b",
+            "entity_type": "edge",
+            "name": "Hosts USES_SEARCH card-hosts",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8e85-769e-af2f-3a05ceeaccbf",
+            "to_entity_id": "01a272d9-8e7d-71b1-9835-70a189c486bf",
+            "edge_type": "USES_SEARCH",
+            "properties": {}
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e8c-7a88-a659-ebe0571c0d60",
+            "entity_type": "edge",
+            "name": "No Longer Reported USES_SEARCH card-hosts-withdrawn",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8e89-7a05-ac76-8c21ddedcc24",
+            "to_entity_id": "01a272d9-8e7f-7ce4-8676-fee87a2ccfab",
+            "edge_type": "USES_SEARCH",
+            "properties": {}
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e92-7eab-a7f4-09e8df9257a2",
+            "entity_type": "edge",
+            "name": "Hosts USES_SEARCH hosts",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8e90-7b1d-bd56-66cd1bb52590",
+            "to_entity_id": "01a272d9-8e81-7b7e-b6db-c03355604957",
+            "edge_type": "USES_SEARCH",
+            "properties": {}
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e99-764e-8624-ae3a1764a4dd",
+            "entity_type": "edge",
+            "name": "Open Detections By Host USES_SEARCH host-counts",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8e97-714f-869f-b5443738f7a4",
+            "to_entity_id": "01a272d9-8e83-7eb2-9d8d-bcb07c45567a",
+            "edge_type": "USES_SEARCH",
+            "properties": {}
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e9d-73a3-9417-f9ef670f72f6",
+            "entity_type": "edge",
+            "name": "Qualys Hosts USES_PANEL nav",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8e9b-759b-a55a-0f580ba6b98e",
+            "to_entity_id": "01a272d9-8e2a-7474-8c80-e8584dd6a3c3",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "qualys-nav"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8e9f-778b-915c-df02ec4b374a",
+            "entity_type": "edge",
+            "name": "Qualys Hosts USES_PANEL card-hosts",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8e9b-759b-a55a-0f580ba6b98e",
+            "to_entity_id": "01a272d9-8e85-769e-af2f-3a05ceeaccbf",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "qualys-card-hosts"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8ea1-7888-96a5-100452ffb3bc",
+            "entity_type": "edge",
+            "name": "Qualys Hosts USES_PANEL card-hosts-withdrawn",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8e9b-759b-a55a-0f580ba6b98e",
+            "to_entity_id": "01a272d9-8e89-7a05-ac76-8c21ddedcc24",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "qualys-card-hosts-withdrawn"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8ea3-77d3-ab35-cda11082ffc4",
+            "entity_type": "edge",
+            "name": "Qualys Hosts USES_PANEL h-hosts",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8e9b-759b-a55a-0f580ba6b98e",
+            "to_entity_id": "01a272d9-8e8e-7d37-afac-b54066324c06",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "qualys-h-hosts"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8ea5-7aad-9cb4-1b2c95515c26",
+            "entity_type": "edge",
+            "name": "Qualys Hosts USES_PANEL hosts",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8e9b-759b-a55a-0f580ba6b98e",
+            "to_entity_id": "01a272d9-8e90-7b1d-bd56-66cd1bb52590",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "qualys-hosts"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8ea7-7170-b2f5-3f0173446e39",
+            "entity_type": "edge",
+            "name": "Qualys Hosts USES_PANEL h-host-counts",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8e9b-759b-a55a-0f580ba6b98e",
+            "to_entity_id": "01a272d9-8e95-7ddb-bbd0-282eb3b7c50b",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "qualys-h-host-counts"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8ea9-72ba-a462-3a6084b51af6",
+            "entity_type": "edge",
+            "name": "Qualys Hosts USES_PANEL host-counts",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8e9b-759b-a55a-0f580ba6b98e",
+            "to_entity_id": "01a272d9-8e97-714f-869f-b5443738f7a4",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "qualys-host-counts"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8eb4-79f2-8966-35b78744a301",
+            "entity_type": "edge",
+            "name": "Host USES_SEARCH host-identity",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8eb2-75c5-bde4-0b5c35f6ba6b",
+            "to_entity_id": "01a272d9-8eab-756f-9dd2-803f6b30d711",
+            "edge_type": "USES_SEARCH",
+            "properties": {}
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8eba-7948-bfbc-835cab5a4d66",
+            "entity_type": "edge",
+            "name": "Detections On This Host USES_SEARCH host-detections",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8eb8-7062-9190-a6ebc1a0655b",
+            "to_entity_id": "01a272d9-8ead-75bf-a35b-f490c6a18335",
+            "edge_type": "USES_SEARCH",
+            "properties": {}
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8ec0-7563-88ad-0b72a81cc35e",
+            "entity_type": "edge",
+            "name": "Installed Packages USES_SEARCH host-packages",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8ebe-72d4-992b-c2389c53950b",
+            "to_entity_id": "01a272d9-8eb0-753a-ab82-e0946fb39815",
+            "edge_type": "USES_SEARCH",
+            "properties": {}
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8ec4-7a34-85e2-3e88179c7539",
+            "entity_type": "edge",
+            "name": "Qualys Host USES_PANEL nav",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8ec2-7838-922f-c75673ecaf1e",
+            "to_entity_id": "01a272d9-8e2a-7474-8c80-e8584dd6a3c3",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "qualys-nav"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8ec6-736e-be8e-f9c5542860ee",
+            "entity_type": "edge",
+            "name": "Qualys Host USES_PANEL host-identity",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8ec2-7838-922f-c75673ecaf1e",
+            "to_entity_id": "01a272d9-8eb2-75c5-bde4-0b5c35f6ba6b",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "qualys-host-identity"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8ec8-7e5b-a305-b9f794c0be13",
+            "entity_type": "edge",
+            "name": "Qualys Host USES_PANEL h-host-detections",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8ec2-7838-922f-c75673ecaf1e",
+            "to_entity_id": "01a272d9-8eb6-7722-9da4-a70d201ad8fd",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "qualys-h-host-detections"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8ecb-7ff9-9364-c54bf5b33dae",
+            "entity_type": "edge",
+            "name": "Qualys Host USES_PANEL host-detections",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8ec2-7838-922f-c75673ecaf1e",
+            "to_entity_id": "01a272d9-8eb8-7062-9190-a6ebc1a0655b",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "qualys-host-detections"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8ecd-7818-8dc3-bdc215797a4f",
+            "entity_type": "edge",
+            "name": "Qualys Host USES_PANEL h-host-packages",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8ec2-7838-922f-c75673ecaf1e",
+            "to_entity_id": "01a272d9-8ebc-7f25-bdcc-d43f6711b2d0",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "qualys-h-host-packages"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8ecf-7702-9e14-795b85b38161",
+            "entity_type": "edge",
+            "name": "Qualys Host USES_PANEL host-packages",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8ec2-7838-922f-c75673ecaf1e",
+            "to_entity_id": "01a272d9-8ebe-72d4-992b-c2389c53950b",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "qualys-host-packages"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8edc-7d32-a206-45d15a4e03d4",
+            "entity_type": "edge",
+            "name": "Runs USES_SEARCH card-runs",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8eda-7833-b896-b5e441779ed8",
+            "to_entity_id": "01a272d9-8ed5-78c9-b150-afadb7cc0474",
+            "edge_type": "USES_SEARCH",
+            "properties": {}
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8ee0-7f62-a079-cf5feae921f0",
+            "entity_type": "edge",
+            "name": "Not Finished USES_SEARCH card-runs-unfinished",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8ede-7750-be6b-d6edd10e84c1",
+            "to_entity_id": "01a272d9-8ed8-7540-aab0-dc7f913fb26e",
+            "edge_type": "USES_SEARCH",
+            "properties": {}
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8ee6-7101-b563-5b20b90411ba",
+            "entity_type": "edge",
+            "name": "Collection Runs USES_SEARCH runs",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8ee4-7e43-8104-a1d8dbe4eb3f",
+            "to_entity_id": "01a272d9-8ed1-7ca1-9f63-4e4341bcb44d",
+            "edge_type": "USES_SEARCH",
+            "properties": {}
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8eec-79ec-b37b-5be3e4c36981",
+            "entity_type": "edge",
+            "name": "Subscriptions USES_SEARCH subscriptions",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8eea-7f51-ac72-e8a93e21098d",
+            "to_entity_id": "01a272d9-8ed3-7a99-a40a-d098b5067466",
+            "edge_type": "USES_SEARCH",
+            "properties": {}
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8ef1-7111-9bf0-486039c522ac",
+            "entity_type": "edge",
+            "name": "Qualys Collection Health USES_PANEL nav",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8eee-753d-9be1-b4fa5abd4039",
+            "to_entity_id": "01a272d9-8e2a-7474-8c80-e8584dd6a3c3",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "qualys-nav"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8ef3-7a9b-9c21-233882493892",
+            "entity_type": "edge",
+            "name": "Qualys Collection Health USES_PANEL card-runs",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8eee-753d-9be1-b4fa5abd4039",
+            "to_entity_id": "01a272d9-8eda-7833-b896-b5e441779ed8",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "qualys-card-runs"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8ef5-78bd-b008-3d22482241d5",
+            "entity_type": "edge",
+            "name": "Qualys Collection Health USES_PANEL card-runs-unfinished",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8eee-753d-9be1-b4fa5abd4039",
+            "to_entity_id": "01a272d9-8ede-7750-be6b-d6edd10e84c1",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "qualys-card-runs-unfinished"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8ef7-7b59-a8ba-7e92afa64384",
+            "entity_type": "edge",
+            "name": "Qualys Collection Health USES_PANEL h-runs",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8eee-753d-9be1-b4fa5abd4039",
+            "to_entity_id": "01a272d9-8ee2-7c51-8d47-bc075269c4aa",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "qualys-h-runs"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8ef9-72bf-a354-7ff3d84485ba",
+            "entity_type": "edge",
+            "name": "Qualys Collection Health USES_PANEL runs",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8eee-753d-9be1-b4fa5abd4039",
+            "to_entity_id": "01a272d9-8ee4-7e43-8104-a1d8dbe4eb3f",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "qualys-runs"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8efb-7af9-bf7a-1610e633a84a",
+            "entity_type": "edge",
+            "name": "Qualys Collection Health USES_PANEL h-subscriptions",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8eee-753d-9be1-b4fa5abd4039",
+            "to_entity_id": "01a272d9-8ee8-7b80-a83c-a3b60c13047f",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "qualys-h-subscriptions"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a272d9-8efd-7a34-b676-bdf0f448b22f",
+            "entity_type": "edge",
+            "name": "Qualys Collection Health USES_PANEL subscriptions",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a272d9-8eee-753d-9be1-b4fa5abd4039",
+            "to_entity_id": "01a272d9-8eea-7f51-ac72-e8a93e21098d",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "qualys-subscriptions"
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

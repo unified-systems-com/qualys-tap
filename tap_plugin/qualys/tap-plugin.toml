@@ -47,6 +47,8 @@ LISTS_CHILD_TAG__qualys = "edges/LISTS_CHILD_TAG__qualys.edge.json"
 # Declares qualys.area, the key qualys stamps on its own types: dimensions are declared, never minted,
 # and writes refuse an undeclared name (tap PR 1196).
 dimension = "grift/dimension.grift.json"
+# The standard pages: vulnerabilities, hosts, one host, collection health (req-qualys-pages).
+pages = "grift/pages.grift.json"
 
 [[boot.records]]
 name = "ci"

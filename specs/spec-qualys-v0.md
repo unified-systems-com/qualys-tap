@@ -59,7 +59,7 @@ Eight consequences shape v0:
 | 6 | Seen By The Shared Pages | The neutral finding per host and CVE puts Qualys beside every other scanner on the shared vulnerability page. |
 | 7 | Detect API Drift | A generated DTD extract, offline tests, a scheduled comparison and a per-response check catch a changed API before bad data lands. |
 | 8 | Works Without Our Own Access | An export archive from someone with access loads through the same path as a live read. |
-| 9 | Backend Only | No page or panel ships; the outputs are nodes and edges other surfaces read. |
+| 9 | Standard Pages, No Custom Surface | The plugin ships four pages built only from tap_web's standard panels over Gryphon searches (`req-qualys-pages`). It has no panel type, template, stylesheet or script of its own. Until 2026-12-13 this goal read "backend only, no page or panel ships". George asked for pages like anchore's on that date. |
 
 ## Requirements
 
@@ -100,6 +100,7 @@ Eight consequences shape v0:
 | req-qualys-json-api | JSON Detection API | Backlog | The `/vmrs/api/1.0` JSON host detection API, a limited release today, as a second read path behind the same vocabulary |
 | req-qualys-installed-software | [Installed Software](#installed-software) | In Development | Every keyed host as its shared computing_core host; each host's software from the host asset search, as `INSTALLS_PACKAGE` from its shared computing_core host (`aws-ec2` when Qualys reports the instance, else `qualys-host`) to each package, the ecosystem and distro from the OS |
 | req-qualys-host-network | [Host Network](#host-network) | In Development | Each shared host's interface addresses and open ports on computing_core, on the networks the run configuration declares (`Internet` for public addresses) |
+| req-qualys-pages | [The Standard Pages](#the-standard-pages) | In Development | Four pages over the plugin's own data: vulnerabilities, hosts, one host, collection health; no known-exploited count, which Qualys's data does not carry |
 | req-qualys-shared-facts | Shared Facts | Backlog | Interfaces, addresses and ports written to computing_core once it can key them (computing-core-tap#32 and #77; form-3 keys, unified-systems-com/tap#1355). No plugin writes these yet: Tenable has the plan and declared edges but no collector (survey 2026-11-24) |
 | req-qualys-other-clouds | Azure And GCP Links | Backlog | The same exact-id link for hosts Qualys reports on Azure or GCP, once a provider plugin holds those instances |
 | req-qualys-aws | [AWS Integration](#aws-integration) | In Development | Opt-in (`integrations.aws`): mint the aws_core nodes and edges Qualys's metadata names, only where aws_core holds none; supersedes the Backlog row for creating absent EC2 instances (ruled 2026-11-23, Q38) |
@@ -1195,6 +1196,55 @@ What a run does when the subscription it names is reached somewhere new (the fle
 | req-qualys-identity-drift-4 | Partial For One Run | Proposed | A collector run reached at a moved host ends its scope `partial` with reason `identity_drift` and warns `IDENTITY_DRIFT`, with one subscription on the grid; the next run at the same host ends `complete`. | `test_a_run_reached_somewhere_new_ends_partial_and_the_next_one_complete`. |
 | req-qualys-identity-drift-5 | Old Keys Refuse, Not Duplicate | Proposed | While the grid holds a subscription keyed by host and label, a live run ends `failed` (`legacy_keys`) before any request, and a file load is refused, each writing nothing and naming the subscription. | `test_qualys_identity_drift.py::TestLegacyKeys`. |
 
+### The Standard Pages
+----
+RID: `req-qualys-pages`
+
+Status: `In Development`
+
+A stack with this plugin had nowhere to see what Qualys reported. George, 2026-12-13, verbatim: "just now seeing the anchore pages that were created to display its findings - the pages are great, have the qualys and tenable collectors build something similar." These pages follow anchore-tap's `req-anchore-pages`. They read this plugin's own nodes and the `computing_core` host and package it writes, so they work on a stack that has only this plugin's dependencies.
+
+`grift/pages.grift.json` is registered as the `pages` bundle. It is one batch of 4 pages, 29 panels and 18 searches. Every panel is a tap_web standard type (`table_panel`, `stat_card_panel`, `text_panel`, `html`), and every search is Gryphon. The plugin adds no Python, template, stylesheet or script for them.
+
+| Page | Slug | Kind | Job |
+| --- | --- | --- | --- |
+| Qualys Vulnerabilities | `/qualys` | board | Someone deciding what to fix sees what Qualys reports open: by QID, by installed package, then by host. They open a host from there. |
+| Qualys Hosts | `/qualys/hosts` | board | Someone checking coverage sees every host Qualys reports, how it is tracked and when it was last scanned, and which hosts carry open detections. |
+| Qualys Host | `/qualys/host?subscription=&host_id=` | profile | Someone who picked a host sees Qualys's record of it, every detection on it in every state, and its installed packages. |
+| Qualys Collection Health | `/qualys/health` | board | Someone asking whether to trust the other three sees every run, whether it read completely or a window, what it could not read, and the subscriptions collected from. |
+
+#### Design
+
+- **Summary tiles.**
+  - Vulnerabilities: open, severity 4 or 5, patchable, resolved.
+  - Hosts: hosts, no longer reported.
+  - Health: runs, not finished.
+  - The host profile has no tiles. A count of 0 for a host whose detections were not read would read as clean.
+- **Severity is Qualys's own 1 to 5**, as returned. The tile is "Severity 4 Or 5", not "Critical Or High": Qualys does not use those words, and the pages apply no scale.
+- **No known-exploited tile.** Qualys's detection data, as this plugin reads it, carries no CISA KEV flag. The meaning line under the tiles says so. A tile counting `compliance_core`'s `kev` was considered and declined (atc2, 2026-12-13). That count reads 0 until some KEV source runs, and a 0 there reads as "none exploited" rather than "unknown".
+- **Patchable** is the knowledge base's `PATCHABLE`. A QID whose knowledge-base record was not returned shows "no knowledge-base record" in the title, category and patchable cells, never a blank.
+- **Fixed in** is the parser's `required_version` from `package_observations`, read whole from the detection and shown one item per line by the table's `linkList` formatter. Where no parser read a package, the cell is a dash, and the column's tooltip says a dash is not "no fix".
+- **Three states.** A detection's state is a badge: open, resolved or withdrawn. A host's state is current or withdrawn. Each table sits under a text panel that says what a row is and what absence means.
+- **Links.** A host opens the host page by its subscription key and host ID, because a host ID is unique only within its subscription. A run links to its full record in the object viewer. An `html` panel at the top of every page links the three boards.
+
+#### What these pages do not do
+
+- **No "fixed in" grouping.** The fix version lives in a JSON list on the detection, which a Gryphon `RETURN` carries whole but cannot unnest. So the by-package table groups by installed package and QID, and "fixed in" appears per detection.
+- **No reasons on the health page.** As in anchore's pages, a run's scopes not read and its warnings are lists of objects. The table shows their counts and links to the run's record (`unified-systems-com/tap#1239`).
+- **No sort from the search on traversal tables.** Gryphon refuses `ORDER BY` on a traversal pattern. The three tables of counts open sorted by count through the table's own `initial_sort`; the rest arrive unsorted and the reader sorts by a column.
+- **No tags on the host page.** Qualys's tags are not linked to its hosts on the grid. A host's `cloud_tags` are kept on the host as returned and shown in its record.
+- **Packages on the host page are the shared host's.** They are read through `TRACKS_HOST__qualys` to the `computing_core` host. Another collector of the same machine may add packages there too, and the meaning line says so.
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | --- | --- | --- |
+| req-qualys-pages-1 | Four Pages | Implemented | The bundle defines exactly the four pages above at those slugs, and is registered as `[grift] pages`. The host page is not discoverable. | `tests/test_qualys_pages.py::TestBundle`. |
+| req-qualys-pages-2 | Standard Panels Only | Implemented | Every panel is a tap_web standard type. Each table and tile reads exactly one search and shows only fields that search returns. Every search is read by a panel. | `::TestBundle`. |
+| req-qualys-pages-3 | Own Vocabulary, No KEV | Implemented | Every search names only `qualys__` and `computing_core__` types, and none counts a known-exploited flag. | `::TestBundle`. |
+| req-qualys-pages-4 | The Searches Run | Implemented | Imported through the real importer over a grid loaded through `qualys_load`, every search executes. Open and resolved are counted apart. The fix version reaches the table. An unknown host is no rows, not an error. | `::TestSearchesOnALoadedGrid`. |
+| req-qualys-pages-5 | Rendered | In Development | Each page renders in a browser with its rows and no console error. | 2026-12-13: every panel fragment of the four pages was fetched from a dev stack on tap v0.7.1, loaded through `qualys_load` with the committed fixtures. Each returned its rows with no error, and the tiles read 7 open, 3 at severity 4 or 5, 1 patchable and 2 resolved. The headless browser could not launch on that host (missing `libnspr4`), so no screenshot was taken. Not checked against a real Qualys subscription. |
+
 ### v0 Non-Goals
 ----
 RID: `req-qualys-nongoals`
@@ -1211,7 +1261,7 @@ What this plugin deliberately does not do, and who owns it instead.
 | Interpreting severity, scoring risk, or mapping detections to VDR factors | Policy, not collection | The VDR plugins |
 | Creating or changing EC2 instances | `aws_core` reads the source of record | `aws_core`; `req-qualys-ec2-create` Backlog |
 | Package and vulnerability semantics | Owned by the substrates | `computing_core`, `compliance_core` |
-| Pages and panels | Backend only | A later spec |
+| A page or panel of its own kind | The standard pages are data over tap_web's panels | `req-qualys-pages` |
 | The session-login API and every `/api/2.0/` path | Past end of support or due to reach it, and the login is a POST | Not built |
 | A client-side filter by AWS account | Qualys's detection API has no account filter; scoping is done in Qualys, with tags or asset groups that stand for accounts, on the Reader user and in the standing scope | Dropped (ruled 2026-11-20, Q11a) |
 

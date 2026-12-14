@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.1](https://github.com/unified-systems-com/qualys-tap/compare/v0.21.0...v0.21.1) (2026-12-14)
+
+
+### Features
+
+* **pages:** the standard Qualys pages ([#166](https://github.com/unified-systems-com/qualys-tap/issues/166)) ([c42ff9f](https://github.com/unified-systems-com/qualys-tap/commit/c42ff9f0b817960a2017c87e225db08fea366a44))
+
 ## [0.21.0](https://github.com/unified-systems-com/qualys-tap/compare/v0.20.0...v0.21.0) (2026-12-13)
 
 

@@ -24,6 +24,6 @@ jobs:
       contents: read
       id-token: write
       attestations: write
-    uses: unified-systems-com/tap/.github/workflows/plugin-release-sbom.yml@9556e3670b1bc90351bae0b89fd4bb5f6fc2e831
+    uses: unified-systems-com/tap/.github/workflows/plugin-release-sbom.yml@8cfafca94e018b6ec087529a362686b843ffa5b8
     with:
       plugin_slug: qualys

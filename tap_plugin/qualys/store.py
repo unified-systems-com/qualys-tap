@@ -12,6 +12,7 @@ from django.apps import apps
 from django.db import DatabaseError, connection
 from django.forms.models import model_to_dict
 from tap_plugin.qualys import neutral
+from tap_plugin.qualys.aws_mint import BATCH_SOURCE, Holding
 from tap_plugin.qualys.models.detection import QualysDetection
 from tap_plugin.qualys.models.host import QualysHost
 from tap_plugin.qualys.models.qid import QualysQid
@@ -190,8 +191,6 @@ class GridStore:
         own means no other source has read it since. A pointer that is empty, or names a batch no longer on the grid,
         leaves the holder unknown. Read only; empty without aws_core.
         """
-        from tap_plugin.qualys.aws_mint import BATCH_SOURCE, Holding
-
         from tap_grid.models import Batch
 
         try:

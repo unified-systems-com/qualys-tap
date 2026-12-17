@@ -2,8 +2,8 @@
 
 Off unless the envelope sets ``integrations.aws``, and inert without ``aws_core`` installed (George, 2026-11-23,
 Q38a, reversing Q2a for this setting). aws_core reads AWS itself and is the source of record, so this writes a
-node only where aws_core holds none, and never rewrites one it holds: a GRIFT node write replaces the whole node,
-and a write of what Qualys knows would wipe what aws_core read. WORKAROUND(unified-systems-com/tap#1071): the
+node only where aws_core holds none, and never rewrites one it holds: a GRIFT node write overwrites every field it sends,
+so a write of what Qualys knows would replace what aws_core read. WORKAROUND(unified-systems-com/tap#1071): the
 check and the write are two steps, so aws_core can create the same node between them and this write then replaces
 it, until core has an insert-only write. When aws_core next reads that resource, its own values win.
 

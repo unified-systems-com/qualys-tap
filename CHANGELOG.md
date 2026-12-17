@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.22.0](https://github.com/unified-systems-com/qualys-tap/compare/v0.21.1...v0.22.0) (2026-12-17)
+
+
+### ⚠ BREAKING CHANGES
+
+* every run configuration must declare retire_on, suspend_on and provider_nodes ([], [] and none change nothing).
+
+### Features
+
+* act on a host's cloud lifecycle: retire, suspend, tombstone what Qualys minted ([e373385](https://github.com/unified-systems-com/qualys-tap/commit/e37338551891f279264d0985ebb0d7d07de94593))
+
+
+### Bug Fixes
+
+* a stop then a termination gives the retire reason; Codacy import order ([51db9c7](https://github.com/unified-systems-com/qualys-tap/commit/51db9c7bc1414616d3852bc358517d58a82fe575))
+* an ignored detection keeps its reason through a stop; interfaces attached elsewhere stay ([ffb3595](https://github.com/unified-systems-com/qualys-tap/commit/ffb3595b9d18467b3c2e58e62e969575e193f985))
+* **aws:** keep the state of an EC2 instance Qualys holds current ([f58caae](https://github.com/unified-systems-com/qualys-tap/commit/f58caae24e7bd5eefbf4047eb0ed606bef2f7946))
+* **aws:** keep the state of an EC2 instance Qualys holds current ([3dd420a](https://github.com/unified-systems-com/qualys-tap/commit/3dd420ab00b4993f76548f8be6f2bf54f086f2f2))
+* **aws:** sort store's imports; a node write overwrites what it sends ([ee22b7e](https://github.com/unified-systems-com/qualys-tap/commit/ee22b7e70c02638373a182f6db998573b36ac947))
+* never tombstone an instance a current host names, or another source's instance's interface ([bc7c017](https://github.com/unified-systems-com/qualys-tap/commit/bc7c0177108cdb2fe1232215988769f9d8ef37ac))
+
 ## [0.21.1](https://github.com/unified-systems-com/qualys-tap/compare/v0.21.0...v0.21.1) (2026-12-14)
 
 

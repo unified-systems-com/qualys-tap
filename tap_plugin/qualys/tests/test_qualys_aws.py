@@ -4,6 +4,7 @@ The METADATA attributes added to the assembled fixture carry synthetic values un
 returned (field report, 2026-11-23, Q38d).
 """
 
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -163,6 +164,135 @@ class TestMinting:
         host = {"cloud_provider": "AWS", "cloud_service": "EC2", "cloud_resource_id": INSTANCE, "ec2_metadata": METADATA, "cloud_tags": None}
         got = aws_mint.mint([host], NoAws(), network_owner="unknown")
         assert got.absent and not got.nodes and not got.edges
+
+
+def _state_router(state: str) -> Router:
+    return Router(page1=(200, _page().replace(b"<![CDATA[running]]>", f"<![CDATA[{state}]]>".encode(), 1), {}))
+
+
+def _another_source_reads(**fields: Any) -> None:
+    """A batch of another source (aws_core's collector, here) writes the instance, as its read of AWS would."""
+    from tap_grid.grift.importer import grift_import
+    from tap_grid.grift.upgrade import build_header
+
+    instance = _model("Ec2Instance").objects.select_related("entity").get(instance_id=INSTANCE)
+    doc: dict[str, Any] = {"_reserved": {}, "batches": [{
+        "batch_entity": {"entity_id": str(uuid.uuid4()), "entity_type": "batch", "name": "aws_core read", "dimensions": {}},
+        "batch_node": {"source": "tap_plugin.aws_core", "name": "aws_core read"},
+        "nodes": [{"entity": {"ref": "i", "entity_type": aws_mint.INSTANCE, "name": instance.entity.name, "dimensions": dict(instance.entity.dimensions)},
+                   "node": {"instance_id": INSTANCE, **fields}}],
+        "edges": []}]}
+    imported = grift_import({"metadata": build_header(doc), **doc})
+    assert not imported.errors, imported.errors
+
+
+def _run_counters() -> dict[str, int]:
+    from tap_plugin.qualys.models import QualysScanRun
+
+    return QualysScanRun.objects.filter(subscription_key=KEY).order_by("-started_at").first().counters
+
+
+@pytest.mark.django_db
+@pytest.mark.spec("req-qualys-aws-7")
+class TestTheInstanceState:
+    """An instance Qualys minted gets the state Qualys later reports; one another source holds keeps its own (#170)."""
+
+    def test_a_later_state_reaches_an_instance_qualys_minted(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
+        _collector(monkeypatch, _router()).run()
+        before = _model("Ec2Instance").objects.select_related("entity").get(instance_id=INSTANCE)
+        assert before.state == "running"
+        _collector(monkeypatch, _state_router("terminated")).run()
+        after = _model("Ec2Instance").objects.select_related("entity").get(instance_id=INSTANCE)
+        assert after.state == "terminated"  # as Qualys reports it
+        # Only the state moves: every other field, the name and the dimensions are as minted.
+        assert (after.ami_id, after.ec2_type, after.private_ip, after.tags) == (before.ami_id, before.ec2_type, before.private_ip, before.tags)
+        assert (after.entity.name, view(after.entity.dimensions)) == (before.entity.name, view(before.entity.dimensions))
+        assert after.entity.version == before.entity.version + 1
+        counters = _run_counters()
+        assert counters[aws_mint.STATE_UPDATED] == 1 and aws_mint.HELD_ELSEWHERE not in counters
+
+    def test_the_same_state_writes_nothing(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
+        _collector(monkeypatch, _router()).run()
+        version = _model("Ec2Instance").objects.select_related("entity").get(instance_id=INSTANCE).entity.version
+        _collector(monkeypatch, _router()).run()
+        assert _model("Ec2Instance").objects.select_related("entity").get(instance_id=INSTANCE).entity.version == version
+        counters = _run_counters()
+        assert not {aws_mint.STATE_UPDATED, aws_mint.HELD_ELSEWHERE, aws_mint.HOLDER_UNKNOWN} & set(counters)
+
+    def test_an_instance_another_source_changed_keeps_its_state_and_is_counted(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
+        _collector(monkeypatch, _router()).run()
+        _another_source_reads(state="stopped", ami_id="ami-from-aws")
+        _collector(monkeypatch, _state_router("terminated")).run()
+        instance = _model("Ec2Instance").objects.get(instance_id=INSTANCE)
+        assert (instance.state, instance.ami_id) == ("stopped", "ami-from-aws")  # the source of record's values stand
+        counters = _run_counters()
+        assert counters[aws_mint.HELD_ELSEWHERE] == 1 and aws_mint.STATE_UPDATED not in counters
+
+    def test_an_instance_another_source_read_unchanged_keeps_its_state(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
+        _collector(monkeypatch, _router()).run()
+        held = _model("Ec2Instance").objects.get(instance_id=INSTANCE)
+        _another_source_reads(state=held.state)  # re-observed, nothing changed: the last change is still Qualys's
+        _collector(monkeypatch, _state_router("terminated")).run()
+        assert _model("Ec2Instance").objects.get(instance_id=INSTANCE).state == "running"
+        assert _run_counters()[aws_mint.HELD_ELSEWHERE] == 1
+
+    def test_an_instance_aws_core_minted_keeps_its_state(self, secrets, monkeypatch: pytest.MonkeyPatch) -> None:
+        assert create_node("aws_core__aws_ec2_instance", {"instance_id": INSTANCE, "name": "web-1 (boto)", "state": "running"}).success
+        _collector(monkeypatch, _state_router("terminated")).run()
+        assert _model("Ec2Instance").objects.get(instance_id=INSTANCE).state == "running"
+        counters = _run_counters()
+        assert counters.get(aws_mint.HELD_ELSEWHERE, 0) + counters.get(aws_mint.HOLDER_UNKNOWN, 0) == 1
+        assert aws_mint.STATE_UPDATED not in counters
+
+
+class TestTheStateDecision:
+    """``mint``'s decision per held instance, against a grid that states who holds it."""
+
+    @staticmethod
+    def _grid(qualys: bool | None, state: str = "running") -> Any:
+        holding = aws_mint.Holding(version=3, name="i-held", dimensions={"aws.region": "us-east-1"}, state=state, qualys=qualys)
+
+        class Grid(_AllEdges):
+            def instance_holdings(self, instance_ids: Any) -> dict[str, Any]:
+                return {INSTANCE: holding} if INSTANCE in set(instance_ids) else {}
+
+        return Grid(held={aws_mint.INSTANCE: {(INSTANCE,)}})
+
+    def _mint(self, grid: Any, state: str = "terminated") -> Any:
+        return aws_mint.mint([_host_state(state)], grid, network_owner="unknown")
+
+    @pytest.mark.spec("req-qualys-aws-7")
+    def test_qualys_holding_sends_the_state_alone_at_the_version_read(self) -> None:
+        got = self._mint(self._grid(True))
+        (node,) = [n for n in got.nodes if n["entity"]["entity_type"] == aws_mint.INSTANCE]
+        assert node["node"] == {"instance_id": INSTANCE, "state": "terminated"}
+        assert node["entity"]["entity_expected_version"] == 3
+        assert (node["entity"]["name"], node["entity"]["dimensions"]) == ("i-held", {"aws.region": "us-east-1"})
+        assert got.counters[aws_mint.STATE_UPDATED] == 1
+
+    @pytest.mark.spec("req-qualys-aws-7")
+    @pytest.mark.parametrize(("qualys", "reason"), [(False, aws_mint.HELD_ELSEWHERE), (None, aws_mint.HOLDER_UNKNOWN)])
+    def test_another_holder_or_an_unknown_one_is_counted_not_written(self, qualys: bool | None, reason: str) -> None:
+        got = self._mint(self._grid(qualys))
+        assert not [n for n in got.nodes if n["entity"]["entity_type"] == aws_mint.INSTANCE]
+        assert got.counters[reason] == 1 and aws_mint.STATE_UPDATED not in got.counters
+
+    @pytest.mark.spec("req-qualys-aws-7")
+    def test_no_reported_state_asks_nothing(self) -> None:
+        class Grid(_AllEdges):
+            def instance_holdings(self, instance_ids: Any) -> dict[str, Any]:
+                raise AssertionError("asked with no state to write")
+
+        host = _host_state(None)
+        got = aws_mint.mint([host], Grid(held={aws_mint.INSTANCE: {(INSTANCE,)}}), network_owner="unknown")
+        assert not [n for n in got.nodes if n["entity"]["entity_type"] == aws_mint.INSTANCE]
+
+
+def _host_state(state: str | None) -> dict[str, Any]:
+    meta = {k: v for k, v in METADATA.items() if k != "instanceState"}
+    if state is not None:
+        meta["instanceState"] = state
+    return {"host_id": "1001", "cloud_provider": "AWS", "cloud_service": "EC2", "cloud_resource_id": INSTANCE, "ec2_metadata": meta, "cloud_tags": None}
 
 
 class TestObserve:

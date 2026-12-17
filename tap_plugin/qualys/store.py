@@ -180,6 +180,39 @@ class GridStore:
 
         return get_edge_type_constraints(slug) is not None
 
+    def instance_holdings(self, instance_ids: Iterable[str]) -> dict[str, Any]:
+        """Of these ids, the EC2 instances the grid holds, each with whether this plugin holds it (req-qualys-aws-7).
+
+        Who holds an instance is read from the grid itself: the spine's pointers to the batch that last changed it and
+        the batch that last observed it (``req-grid-entity-batch-pointers``), and each batch's declared ``source``. Both
+        written by this plugin's batches means Qualys holds it: Qualys changes only an instance it minted or holds, so
+        the last change being its own means no other source has changed it since, and the last observation being its
+        own means no other source has read it since. A pointer that is empty, or names a batch no longer on the grid,
+        leaves the holder unknown. Read only; empty without aws_core.
+        """
+        from tap_plugin.qualys.aws_mint import BATCH_SOURCE, Holding
+
+        from tap_grid.models import Batch
+
+        try:
+            instance = apps.get_model("aws_core", "Ec2Instance")
+        except LookupError:
+            return {}
+        ids = list(instance_ids)
+        if not ids:
+            return {}
+        rows = list(instance.objects.filter(instance_id__in=ids).select_related("entity"))
+        pointers = {b for r in rows for b in (r.entity.last_changed_batch_id, r.entity.last_observed_batch_id) if b is not None}
+        sources = dict(Batch.objects.filter(entity_id__in=pointers).values_list("entity_id", "source"))
+        out: dict[str, Any] = {}
+        for row in rows:
+            batches = (row.entity.last_changed_batch_id, row.entity.last_observed_batch_id)
+            known = [sources.get(b) for b in batches if b is not None]
+            qualys = None if len(known) < len(batches) or None in known else all(s == BATCH_SOURCE for s in known)
+            out[row.instance_id] = Holding(version=row.entity.version, name=row.entity.name, dimensions=dict(row.entity.dimensions),
+                                           state=row.state, qualys=qualys)
+        return out
+
     def ec2_instances(self, instance_ids: Iterable[str]) -> set[str] | None:
         """Of these ids, those aws_core holds by exact ``instance_id``; None when aws_core is not installed.
 

@@ -7,6 +7,14 @@ and a write of what Qualys knows would wipe what aws_core read. WORKAROUND(unifi
 check and the write are two steps, so aws_core can create the same node between them and this write then replaces
 it, until core has an insert-only write. When aws_core next reads that resource, its own values win.
 
+One field is kept current after the create: an instance's ``state`` (unified-systems-com/qualys-tap#170, George
+Q206b). An instance Qualys holds, one whose last change and last observation on the grid were both by a batch of this
+plugin, gets the state Qualys now reports, as Qualys reports it; one another source holds keeps its state, and the
+run counts it with the reason (:func:`mint`, ``req-qualys-aws-7``). Who holds it is read from the grid's own batch
+pointers (``req-grid-entity-batch-pointers``) and the source of those batches, never from an id map. The update names
+the version it read (``entity_expected_version``), so a write by another source in between refuses the batch rather
+than being overwritten.
+
 What Qualys reports comes from the host's ``CLOUD_RESOURCE_ID`` (provider AWS, service EC2), its ``METADATA/EC2``
 attributes, and its ``CLOUD_PROVIDER_TAGS``. The attribute names are the ones a live subscription returned (Q38d);
 a value of the wrong shape, or one that names more than one id where one is expected, is left out, never guessed.
@@ -74,6 +82,31 @@ LAUNCHED_FROM_LAUNCH_TEMPLATE = "LAUNCHED_FROM_LAUNCH_TEMPLATE__aws_core"
 INSTANCE_ACCOUNT = "instance_account"
 
 
+#: The batch source every batch this plugin writes declares (``decompose._document``).
+BATCH_SOURCE = "tap_plugin.qualys"
+#: Why an instance's state was not updated, as the run counts it: another source changed or read the instance last,
+#: or the batches that did are no longer on the grid, so who holds it cannot be shown.
+HELD_ELSEWHERE = "aws_ec2_instance_state_kept_held_by_another_source"
+HOLDER_UNKNOWN = "aws_ec2_instance_state_kept_holder_unknown"
+STATE_UPDATED = "aws_ec2_instance_state_updated"
+
+
+@dataclass(frozen=True)
+class Holding:
+    """An EC2 instance the grid holds, as the state update reads it.
+
+    ``qualys`` is True when the batch that last changed it and the batch that last observed it were both written by this
+    plugin, False when either was another source's, and None when either batch is unknown (no pointer, or the batch
+    record is gone): only a holding shown to be this plugin's is updated.
+    """
+
+    version: int
+    name: str
+    dimensions: dict[str, Any]
+    state: str | None
+    qualys: bool | None
+
+
 class AwsView(Protocol):
     def held_keys(self, entity_type: str, keys: Iterable[tuple[str, ...]]) -> set[tuple[str, ...]] | None:
         """Of these natural keys, those the grid holds for the type; None when aws_core is not installed."""
@@ -84,6 +117,10 @@ class AwsView(Protocol):
         ...
 
     def default_dimensions(self, entity_type: str) -> dict[str, str]: ...
+
+    def instance_holdings(self, instance_ids: Iterable[str]) -> dict[str, Holding]:
+        """Of these ids, the EC2 instances the grid holds, each with who holds it (``req-qualys-aws-7``)."""
+        ...
 
 
 @dataclass
@@ -252,6 +289,7 @@ def mint(hosts: Iterable[dict[str, Any]], grid: AwsView, assets: dict[str, dict[
             out.absent = True
             return Minted(absent=True)
         held[entity_type] = found
+    out.nodes.extend(_state_updates(wanted[INSTANCE], held[INSTANCE], grid, out.counters))
     minted: dict[str, set[tuple[str, ...]]] = {t: set() for t in KEYS}
     for entity_type, keys in wanted.items():
         defaults = grid.default_dimensions(entity_type)
@@ -280,3 +318,33 @@ def mint(hosts: Iterable[dict[str, Any]], grid: AwsView, assets: dict[str, dict[
                           "edge": {**end(a_type, a, "from"), **end(b_type, b, "to"), "edge_type": slug, "properties": {}}})
         out.counters["aws_edges"] = out.counters.get("aws_edges", 0) + 1
     return out
+
+
+def _state_updates(wanted: dict[tuple[str, ...], dict[str, Any]], held: set[tuple[str, ...]], grid: AwsView,
+                   counters: dict[str, int]) -> list[dict[str, Any]]:
+    """The state Qualys now reports, written to each held instance this plugin holds whose state differs (#170).
+
+    An instance another source holds keeps its state, and so does one whose holder cannot be shown; each is counted
+    with its reason. A held instance whose state is already the one reported, or for which Qualys reports none, is
+    neither written nor counted: nothing was kept from it. Only ``state`` and the instance's key are sent: a node
+    write keeps the fields it is not sent, and the envelope restates the held name and dimensions, which it is
+    authoritative for. ``entity_expected_version`` makes a change by another source since the read refuse the batch.
+    """
+    reported = {key[0]: fields["state"] for key, fields in wanted.items() if key in held and fields.get("state") is not None}
+    if not reported:
+        return []
+    holdings = grid.instance_holdings(reported)
+    nodes = []
+    for iid, state in sorted(reported.items()):
+        holding = holdings.get(iid)
+        if holding is None or holding.state == state:
+            continue
+        if not holding.qualys:
+            reason = HOLDER_UNKNOWN if holding.qualys is None else HELD_ELSEWHERE
+            counters[reason] = counters.get(reason, 0) + 1
+            continue
+        nodes.append({"entity": {"ref": _ref(INSTANCE, (iid,)), "entity_type": INSTANCE, "name": holding.name,
+                                 "dimensions": holding.dimensions, "entity_expected_version": holding.version},
+                      "node": {"instance_id": iid, "state": state}})
+        counters[STATE_UPDATED] = counters.get(STATE_UPDATED, 0) + 1
+    return nodes

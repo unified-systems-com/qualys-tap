@@ -687,7 +687,10 @@ def _lifecycle(key: str, run: Run, grid: GridView, result: Result, seen_hosts: s
                 if reason is None and row.get("state") == "withdrawn" and row.get("withdrawal_reason") in LIFECYCLE_REASONS:
                     result.count("detections_reopened_lifecycle")
                 continue
-            if reason is not None and row.get("state") == "open":
+            # Open, or withdrawn for the host's other lifecycle state (a stop, then a termination): the host's state now
+            # gives the reason, as it does for a returned detection (PR #174 review, round 2).
+            switched = row.get("state") == "withdrawn" and row.get("withdrawal_reason") in LIFECYCLE_REASONS and row.get("withdrawal_reason") != reason
+            if reason is not None and (row.get("state") == "open" or switched):
                 change = {"state": "withdrawn", "resolution_source": None, "withdrawn_in_run": run.run_id, "withdrawal_reason": reason}
                 withdrawn_at = run.started_at
                 result.count("detections_withdrawn_retired" if reason == HOST_RETIRED else "detections_withdrawn_suspended")

@@ -10,18 +10,26 @@ from datetime import UTC, datetime
 from typing import Any, ClassVar
 
 import pytest
-import tap_plugin.aws_core.models  # trigger model registration
-import tap_plugin.compliance_core.models  # trigger model registration
-import tap_plugin.computing_core.models  # trigger model registration
-import tap_plugin.qualys.models  # noqa: F401 — trigger model registration
 from django.apps import apps
 from tap_grid.grift.importer import grift_import
 from tap_grid.grift.upgrade import build_header
 from tap_grid.models import Entity
 from tap_grid.registry import get_model_class
+
+import tap_plugin.aws_core.models  # trigger model registration
+import tap_plugin.compliance_core.models  # trigger model registration
+import tap_plugin.computing_core.models  # trigger model registration
+import tap_plugin.qualys.models  # noqa: F401 — trigger model registration
 from tap_plugin.qualys import credential as cred
 from tap_plugin.qualys import lifecycle, neutral
-from tap_plugin.qualys.decompose import COMPLETE, WINDOW, Result, Run, decompose, documents
+from tap_plugin.qualys.decompose import (
+    COMPLETE,
+    WINDOW,
+    Result,
+    Run,
+    decompose,
+    documents,
+)
 from tap_plugin.qualys.identity import subscription_key
 from tap_plugin.qualys.models import QualysDetection, QualysHost
 from tap_plugin.qualys.parse import parse_detection_page
@@ -156,6 +164,14 @@ class TestRetire:
         _, result = _load(_page("terminated"), 12, retire=("terminated",))
         assert _host().withdrawn_in_run == second.run_id and _detection("6666666").withdrawn_in_run == second.run_id
         assert "hosts_returning" not in result.counters
+
+    def test_a_stop_then_a_termination_gives_every_detection_the_retire_reason(self) -> None:
+        _load(_page("running"), 10, suspend=("stopped",), retire=("terminated",))
+        _load(_page("stopped"), 11, suspend=("stopped",), retire=("terminated",))
+        third, _ = _load(_page("terminated", detections=False), 12, suspend=("stopped",), retire=("terminated",), kind=WINDOW)
+        held = _detection("6666666")
+        assert (held.withdrawal_reason, held.withdrawn_in_run) == ("host retired at source", third.run_id)
+        assert _finding("CVE-1").withdrawal_reason == "target_retired_at_source"
 
     def test_without_the_list_nothing_is_retired(self) -> None:
         _load(_page("terminated"), 10)

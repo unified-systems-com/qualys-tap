@@ -420,19 +420,20 @@ def _detection_node(ref: str, key: str, host_id: str, os_name: Any, record: dict
     fields["resolution_source"] = "qualys_fixed" if fixed else None
     fields["withdrawn_in_run"] = None
     fields["withdrawal_reason"] = None
-    # The host's own lifecycle, where the run configuration lists it (``held_for`` is (reason, run id) then;
-    # req-qualys-lifecycle-3, -4). It comes first: it is about the whole machine. A fix is still a fix.
-    if held_for is not None and not fixed:
-        fields["state"] = "withdrawn"
-        fields["withdrawal_reason"], fields["withdrawn_in_run"] = held_for
-        result.count("detections_withdrawn_retired" if held_for[0] == HOST_RETIRED else "detections_withdrawn_suspended")
     # The operator's decision in Qualys, honoured where the run configuration opts in (ignore_run is the run's id then;
-    # George, Q47c, Q50). A fix is still a fix; a detection no longer flagged is open again when next read.
-    elif ignore_run is not None and not fixed and "1" in (record.get("is_ignored"), record.get("is_disabled")):
+    # George, Q47c, Q50). A fix is still a fix; a detection no longer flagged is open again when next read. It comes
+    # before the host's lifecycle: a start reopens what the lifecycle withdrew, and must never reopen an ignored one.
+    if ignore_run is not None and not fixed and "1" in (record.get("is_ignored"), record.get("is_disabled")):
         fields["state"] = "withdrawn"
         fields["withdrawn_in_run"] = ignore_run
         fields["withdrawal_reason"] = IGNORED_IN_QUALYS
         result.count("detections_withdrawn_ignored")
+    # The host's own lifecycle, where the run configuration lists it (``held_for`` is (reason, run id) then;
+    # req-qualys-lifecycle-3, -4).
+    elif held_for is not None and not fixed:
+        fields["state"] = "withdrawn"
+        fields["withdrawal_reason"], fields["withdrawn_in_run"] = held_for
+        result.count("detections_withdrawn_retired" if held_for[0] == HOST_RETIRED else "detections_withdrawn_suspended")
     # Exactly one parse state per detection (req-qualys-parsers-1); the result text itself is stored unchanged.
     parsed = parsers.parse({"qid": record["qid"], "results": record.get("results"), "os": os_name})
     fields["parse_state"] = parsed.state

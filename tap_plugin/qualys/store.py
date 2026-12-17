@@ -200,8 +200,8 @@ class GridStore:
 
     def provider_holdings(self, instance_ids: Iterable[str]) -> list[tuple[str, str, bool | None]]:
         """The provider nodes of these EC2 instances, each as (entity id, entity type, whether this plugin holds it): the
-        live instance, and each live network interface ``ATTACHED_TO_INSTANCE`` it (req-qualys-lifecycle-7). Read only;
-        [] without aws_core."""
+        live instance, and each live network interface ``ATTACHED_TO_INSTANCE`` it and to no other live instance
+        (req-qualys-lifecycle-7). Read only; [] without aws_core."""
         from tap_grid.models import Edge, Entity
 
         try:
@@ -212,8 +212,14 @@ class GridStore:
         if not ids:
             return []
         rows = list(instance.objects.filter(instance_id__in=ids).select_related("entity"))
-        attached = Edge.objects.filter(edge_type=ATTACHED_TO_INSTANCE, to_entity_id__in=[r.entity_id for r in rows]).values_list("from_entity_id", flat=True)
-        interfaces = list(Entity.objects.filter(id__in=list(attached), entity_type=INTERFACE_TYPE, deleted_at__isnull=True))
+        retiring = {r.entity_id for r in rows}
+        # Live edges only (the default manager leaves tombstoned ones out). An interface also attached, live, to an
+        # instance not being retired is that instance's now, and is left out (PR #174 review).
+        links = list(Edge.objects.filter(edge_type=ATTACHED_TO_INSTANCE, from_entity_id__in=Edge.objects.filter(
+            edge_type=ATTACHED_TO_INSTANCE, to_entity_id__in=retiring).values("from_entity_id")).values_list("from_entity_id", "to_entity_id"))
+        elsewhere = {f for f, t in links if t not in retiring}
+        attached = {f for f, t in links if t in retiring} - elsewhere
+        interfaces = list(Entity.objects.filter(id__in=attached, entity_type=INTERFACE_TYPE, deleted_at__isnull=True))
         entities = [r.entity for r in rows] + interfaces
         holds = qualys_holds(entities)
         return sorted((str(e.id), e.entity_type, holds[e.id]) for e in entities)

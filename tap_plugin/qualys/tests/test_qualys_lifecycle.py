@@ -7,14 +7,18 @@ The assembled page's host 1001 is EC2 instance i-0abc123def4567890 and carries 6
 
 import uuid
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
-import tap_plugin.aws_core.models  # noqa: F401 — trigger model registration
-import tap_plugin.compliance_core.models  # noqa: F401 — trigger model registration
-import tap_plugin.computing_core.models  # noqa: F401 — trigger model registration
+import tap_plugin.aws_core.models  # trigger model registration
+import tap_plugin.compliance_core.models  # trigger model registration
+import tap_plugin.computing_core.models  # trigger model registration
 import tap_plugin.qualys.models  # noqa: F401 — trigger model registration
 from django.apps import apps
+from tap_grid.grift.importer import grift_import
+from tap_grid.grift.upgrade import build_header
+from tap_grid.models import Entity
+from tap_grid.registry import get_model_class
 from tap_plugin.qualys import credential as cred
 from tap_plugin.qualys import lifecycle, neutral
 from tap_plugin.qualys.decompose import COMPLETE, WINDOW, Result, Run, decompose, documents
@@ -23,11 +27,6 @@ from tap_plugin.qualys.models import QualysDetection, QualysHost
 from tap_plugin.qualys.parse import parse_detection_page
 from tap_plugin.qualys.store import GridStore
 from tap_plugin.qualys.tests.test_qualys_neutral import _body, _kb, _vuln
-
-from tap_grid.grift.importer import grift_import
-from tap_grid.grift.upgrade import build_header
-from tap_grid.models import Entity
-from tap_grid.registry import get_model_class
 
 KEY = subscription_key("acme")
 HOST = "https://qualysapi.qg2.apps.qualys.com"
@@ -51,10 +50,11 @@ def _page(state: str | None, *, detections: bool = True) -> bytes:
 
 
 def _load(body: bytes, hour: int, *, retire: tuple[str, ...] = (), suspend: tuple[str, ...] = (), provider_nodes: str = "none",
-          aws: bool = False, kind: str = COMPLETE, assets: dict[str, Any] | None = None) -> tuple[Run, Result]:
+          aws: bool = False, kind: str = COMPLETE, assets: dict[str, Any] | None = None, ignored: bool = False) -> tuple[Run, Result]:
     at = datetime(2026, 12, 17, hour, tzinfo=UTC)
     run = Run(api_host=HOST, instance_name="acme", source="file", read_kind=kind, started_at=at, read_at=at, applied_filter={},
-              retire_on=frozenset(retire), suspend_on=frozenset(suspend), provider_nodes=provider_nodes, aws=aws, host_assets=assets)
+              retire_on=frozenset(retire), suspend_on=frozenset(suspend), provider_nodes=provider_nodes, aws=aws, host_assets=assets,
+              ignored_leaves_open_set=ignored)
     result = decompose(run, [parse_detection_page(body)], _KB, GridStore())
     for doc in documents(result, run):
         imported = grift_import(doc)
@@ -146,14 +146,14 @@ class TestRetire:
 
     def test_a_held_open_detection_the_read_did_not_return_is_withdrawn_too(self) -> None:
         _load(_page("running"), 10, retire=("terminated",))
-        second, _ = _load(_page("terminated", detections=False), 11, retire=("terminated",), kind=WINDOW)
+        _load(_page("terminated", detections=False), 11, retire=("terminated",), kind=WINDOW)
         assert (_detection("6666666").state, _detection("6666666").withdrawal_reason) == ("withdrawn", "host retired at source")
         assert _finding("CVE-1").status == "withdrawn"
 
     def test_a_later_read_in_the_same_state_keeps_the_first_withdrawal(self) -> None:
         _load(_page("running"), 10, retire=("terminated",))
         second, _ = _load(_page("terminated"), 11, retire=("terminated",))
-        third, result = _load(_page("terminated"), 12, retire=("terminated",))
+        _, result = _load(_page("terminated"), 12, retire=("terminated",))
         assert _host().withdrawn_in_run == second.run_id and _detection("6666666").withdrawn_in_run == second.run_id
         assert "hosts_returning" not in result.counters
 
@@ -197,17 +197,16 @@ class TestSuspend:
         assert (_host().state, _detection("6666666").state) == ("current", "open")
         assert result.counters["hosts_lifecycle_unknown"] == 1
 
-    def test_a_withdrawal_for_another_reason_is_not_reopened(self) -> None:
-        _load(_page("running"), 10, suspend=("stopped",))
-        # 11827 is ignored in Qualys; with the opt-in it stays withdrawn for that reason through a stop and a start.
-        at = datetime(2026, 12, 17, 11, tzinfo=UTC)
-        run = Run(api_host=HOST, instance_name="acme", source="file", read_kind=COMPLETE, started_at=at, read_at=at, applied_filter={},
-                  ignored_leaves_open_set=True, suspend_on=frozenset({"stopped"}))
-        for doc in documents(decompose(run, [parse_detection_page(_page("running"))], _KB, GridStore()), run):
-            assert not grift_import(doc).errors
+    def test_an_ignored_detection_stays_ignored_through_a_stop_and_a_start(self) -> None:
+        # 11827 is ignored in Qualys. With the opt-in, the ignore is the operator's decision about that detection, so it
+        # keeps its reason while the host is stopped, and a start that does not return it does not reopen it.
+        _load(_page("running"), 10, suspend=("stopped",), ignored=True)
         assert _detection("11827").withdrawal_reason == "ignored in Qualys"
-        _load(_page("running", detections=False), 12, suspend=("stopped",), kind=WINDOW)
-        assert _detection("11827").withdrawal_reason == "ignored in Qualys"
+        _load(_page("stopped"), 11, suspend=("stopped",), ignored=True)
+        assert (_detection("11827").withdrawal_reason, _detection("6666666").withdrawal_reason) == ("ignored in Qualys", "host suspended at source")
+        _load(_page("running", detections=False), 12, suspend=("stopped",), ignored=True, kind=WINDOW)
+        assert (_detection("11827").state, _detection("11827").withdrawal_reason) == ("withdrawn", "ignored in Qualys")
+        assert _detection("6666666").state == "open"
 
 
 def _another_source_reads(instance_id: str) -> None:
@@ -225,7 +224,7 @@ def _another_source_reads(instance_id: str) -> None:
 @pytest.mark.django_db
 @pytest.mark.spec("req-qualys-lifecycle-7")
 class TestProviderNodes:
-    _ASSETS = {"1001": {"interfaces": [{"interface_id": ENI}]}}
+    _ASSETS: ClassVar[dict[str, Any]] = {"1001": {"interfaces": [{"interface_id": ENI}]}}
 
     def _live(self, name: str, **key: str) -> bool:
         return _model(name).objects.filter(**key, entity__deleted_at__isnull=True).exists()
@@ -241,6 +240,23 @@ class TestProviderNodes:
         _, again = _load(_page("terminated"), 12, retire=("terminated",), provider_nodes="minted", aws=True, assets=self._ASSETS)
         assert not self._live("Ec2Instance", instance_id=INSTANCE) and "aws_ec2_instance_created" not in again.counters
         assert Entity.objects.filter(entity_type="aws_core__aws_ec2_instance", deleted_at__isnull=True).count() == 0
+
+    def test_an_interface_now_attached_to_another_live_instance_is_left(self) -> None:
+        _load(_page("running"), 10, retire=("terminated",), provider_nodes="minted", aws=True, assets=self._ASSETS)
+        other = "i-0fedcba9876543210"
+        doc: dict[str, Any] = {"_reserved": {}, "batches": [{
+            "batch_entity": {"entity_id": str(uuid.uuid4()), "entity_type": "batch", "name": "aws_core read", "dimensions": {}},
+            "batch_node": {"source": "tap_plugin.aws_core", "name": "aws_core read"},
+            "nodes": [{"entity": {"ref": "o", "entity_type": "aws_core__aws_ec2_instance", "name": other, "dimensions": {}},
+                       "node": {"instance_id": other, "name": other}}],
+            "edges": [{"entity": {"ref": "e", "entity_type": "edge", "name": "ATTACHED_TO_INSTANCE__aws_core", "dimensions": {}},
+                       "edge": {"from_key": {"entity_type": "aws_core__aws_ec2_network_interface", "key": {"ec2_network_interface_id": ENI}},
+                                "to_ref": "o", "edge_type": "ATTACHED_TO_INSTANCE__aws_core", "properties": {}}}]}]}
+        imported = grift_import({"metadata": build_header(doc), **doc})
+        assert not imported.errors, imported.errors
+        _, result = _load(_page("terminated"), 11, retire=("terminated",), provider_nodes="minted", aws=True, assets=self._ASSETS)
+        assert not self._live("Ec2Instance", instance_id=INSTANCE)
+        assert self._live("Ec2NetworkInterface", ec2_network_interface_id=ENI) and result.counters["provider_nodes_retired"] == 1
 
     def test_an_instance_another_source_holds_is_kept_and_counted(self) -> None:
         _load(_page("running"), 10, retire=("terminated",), provider_nodes="minted", aws=True)

@@ -281,6 +281,24 @@ class TestProviderNodes:
         assert self._live("Ec2Instance", instance_id=INSTANCE)
         assert result.counters["provider_nodes_kept_held_by_another_source"] == 1 and "provider_nodes_retired" not in result.counters
 
+    def test_the_interface_of_an_instance_another_source_holds_is_kept(self) -> None:
+        _load(_page("running"), 10, retire=("terminated",), provider_nodes="minted", aws=True, assets=self._ASSETS)
+        _another_source_reads(INSTANCE)
+        _, result = _load(_page("terminated"), 11, retire=("terminated",), provider_nodes="minted", aws=True, assets=self._ASSETS)
+        assert self._live("Ec2Instance", instance_id=INSTANCE) and self._live("Ec2NetworkInterface", ec2_network_interface_id=ENI)
+        assert "provider_nodes_retired" not in result.counters
+
+    def test_an_instance_a_current_host_still_names_is_kept(self) -> None:
+        _load(_page("running"), 10, retire=("terminated",), provider_nodes="minted", aws=True)
+        # A second Qualys host names the same instance and reads running; the first reads terminated.
+        body = _page("terminated")
+        second = body[body.index(b"<HOST>"):body.index(b"</HOST>") + len(b"</HOST>")].replace(b"<ID>1001</ID>", b"<ID>1002</ID>", 1)
+        second = second.replace(b"<![CDATA[terminated]]>", b"<![CDATA[running]]>", 1)
+        body = body.replace(b"</HOST_LIST>", second + b"\n</HOST_LIST>", 1)
+        _, result = _load(body, 11, retire=("terminated",), provider_nodes="minted", aws=True)
+        assert self._live("Ec2Instance", instance_id=INSTANCE)
+        assert result.counters["provider_nodes_kept_named_by_a_current_host"] == 1 and "provider_nodes_retired" not in result.counters
+
     def test_with_none_nothing_is_tombstoned(self) -> None:
         _load(_page("running"), 10, retire=("terminated",), provider_nodes="none", aws=True)
         _, result = _load(_page("terminated"), 11, retire=("terminated",), provider_nodes="none", aws=True)

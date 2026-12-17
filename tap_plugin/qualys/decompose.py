@@ -142,6 +142,10 @@ class GridView(Protocol):
         instance and each network interface attached to it (req-qualys-lifecycle-7); [] without aws_core."""
         ...
 
+    def instances_named_current(self, key: str, instance_ids: Iterable[str], except_hosts: Iterable[str]) -> set[str]:
+        """Of these EC2 instance ids, those a current Qualys host still names, other than these hosts of ``key``."""
+        ...
+
     def default_dimensions(self, entity_type: str) -> dict[str, str]: ...
 
     def held_keys(self, entity_type: str, keys: Iterable[tuple[str, ...]]) -> set[tuple[str, ...]] | None:
@@ -710,7 +714,7 @@ def _lifecycle(key: str, run: Run, grid: GridView, result: Result, seen_hosts: s
                 withdrawal_reason=change["withdrawal_reason"], withdrawn_at=withdrawn_at))
 
 
-def _retire_provider_nodes(grid: GridView, result: Result, retired: dict[str, Any]) -> None:
+def _retire_provider_nodes(key: str, grid: GridView, result: Result, retired: dict[str, Any], named_live: set[str]) -> None:
     """Tombstone the provider nodes of each host read in a retire state, where Qualys holds them (req-qualys-lifecycle-7).
 
     The EC2 instance and each network interface attached to it, decided per node by the test ``req-qualys-aws-7`` uses:
@@ -719,6 +723,11 @@ def _retire_provider_nodes(grid: GridView, result: Result, retired: dict[str, An
     The tombstones ride in the seal with the shared host's retirements; core ends their edges with them.
     """
     instances = {i for i in retired.values() if isinstance(i, str) and i}
+    # An instance another host still names as current, read now or held, is in use: never tombstoned (PR #174 review).
+    in_use = (instances & named_live) | grid.instances_named_current(key, instances, retired)
+    if in_use:
+        result.count("provider_nodes_kept_named_by_a_current_host", len(in_use))
+    instances -= in_use
     if not instances:
         return
     reason = "qualys: the host was read in a retire_on lifecycle state, and Qualys created and still holds this provider node"
@@ -1048,7 +1057,9 @@ def decompose(run: Run, pages: list[DetectionPage], kb_pages: list[KnowledgeBase
             minted = aws.instances
     warnings.extend(_link_ec2(ec2_wanted, grid, result, minted))
     if run.provider_nodes == "minted":
-        _retire_provider_nodes(grid, result, retired_instances)
+        named_live = {h.get("cloud_resource_id") for page in pages for h in page.hosts
+                      if h.get("host_id") not in retired_instances and isinstance(h.get("cloud_resource_id"), str)}
+        _retire_provider_nodes(key, grid, result, retired_instances, named_live)
     if run.aws:
         _represents(host_ends, grid, result, minted)
 

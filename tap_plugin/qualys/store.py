@@ -201,7 +201,9 @@ class GridStore:
     def provider_holdings(self, instance_ids: Iterable[str]) -> list[tuple[str, str, bool | None]]:
         """The provider nodes of these EC2 instances, each as (entity id, entity type, whether this plugin holds it): the
         live instance, and each live network interface ``ATTACHED_TO_INSTANCE`` it and to no other live instance
-        (req-qualys-lifecycle-7). Read only; [] without aws_core."""
+        (req-qualys-lifecycle-7). An interface is listed only with an instance this plugin holds: one attached to an
+        instance another source holds is part of that source's record and is never tombstoned (PR #174 review, round 3).
+        Read only; [] without aws_core."""
         from tap_grid.models import Edge, Entity
 
         try:
@@ -219,10 +221,22 @@ class GridStore:
             edge_type=ATTACHED_TO_INSTANCE, to_entity_id__in=retiring).values("from_entity_id")).values_list("from_entity_id", "to_entity_id"))
         elsewhere = {f for f, t in links if t not in retiring}
         attached = {f for f, t in links if t in retiring} - elsewhere
+        instance_holds = qualys_holds([r.entity for r in rows])
+        kept = {r.entity_id for r in rows if not instance_holds[r.entity_id]}
+        attached -= {f for f, t in links if t in kept}
         interfaces = list(Entity.objects.filter(id__in=attached, entity_type=INTERFACE_TYPE, deleted_at__isnull=True))
-        entities = [r.entity for r in rows] + interfaces
-        holds = qualys_holds(entities)
-        return sorted((str(e.id), e.entity_type, holds[e.id]) for e in entities)
+        holds = {**instance_holds, **qualys_holds(interfaces)}
+        return sorted((str(e.id), e.entity_type, holds[e.id]) for e in [r.entity for r in rows] + interfaces)
+
+    def instances_named_current(self, key: str, instance_ids: Iterable[str], except_hosts: Iterable[str]) -> set[str]:
+        """Of these EC2 instance ids, those a current Qualys host still names, in any subscription, other than these hosts
+        of subscription ``key`` (req-qualys-lifecycle-7)."""
+        ids = list(instance_ids)
+        if not ids:
+            return set()
+        rows = QualysHost.objects.filter(cloud_resource_id__in=ids, state="current").values_list("subscription_key", "host_id", "cloud_resource_id")
+        skip = set(except_hosts)
+        return {iid for sub, host_id, iid in rows if not (sub == key and host_id in skip)}
 
     def ec2_instances(self, instance_ids: Iterable[str]) -> set[str] | None:
         """Of these ids, those aws_core holds by exact ``instance_id``; None when aws_core is not installed.

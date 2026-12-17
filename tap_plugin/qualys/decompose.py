@@ -1037,7 +1037,7 @@ def _document(run: Run, name: str, description: str, data: dict[str, Any], nodes
         "batches": [{
             "batch_entity": {"entity_id": str(uuid.uuid4()), "entity_type": "batch", "name": name, "dimensions": {}},
             "batch_node": {
-                "source": "tap_plugin.qualys",
+                "source": aws_mint.BATCH_SOURCE,
                 "name": name,
                 "description": description,
                 "description_json": {"format": "tap.qualys.run-v0", "data": data},

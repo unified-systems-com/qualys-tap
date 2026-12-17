@@ -29,7 +29,7 @@ from typing import Any, Protocol
 from urllib.parse import parse_qs, urlsplit
 
 from django.db import models as dj_models
-from tap_plugin.qualys import aws_mint, neutral, parsers, shared_host
+from tap_plugin.qualys import aws_mint, lifecycle, neutral, parsers, shared_host
 from tap_plugin.qualys.identity import subscription_key as derive_subscription_key
 from tap_plugin.qualys.models.detection import WITHDRAWAL_REASONS, QualysDetection
 from tap_plugin.qualys.models.host import QualysHost
@@ -40,8 +40,10 @@ from tap_plugin.qualys.models.tag import QualysTag
 from tap_plugin.qualys.parse import DetectionPage, KnowledgeBasePage
 from tap_plugin.qualys.read_kind import COMPLETE, NARROWER, WINDOW
 
-#: The three reasons a detection is withdrawn (models.detection.WITHDRAWAL_REASONS).
-ABSENT, HOST_ABSENT, IGNORED_IN_QUALYS = WITHDRAWAL_REASONS
+#: The reasons a detection is withdrawn (models.detection.WITHDRAWAL_REASONS).
+ABSENT, HOST_ABSENT, IGNORED_IN_QUALYS, HOST_RETIRED, HOST_SUSPENDED = WITHDRAWAL_REASONS
+#: The reasons a host's own lifecycle gives (req-qualys-lifecycle): a later read in a state on neither list reopens them.
+LIFECYCLE_REASONS = (HOST_RETIRED, HOST_SUSPENDED)
 
 
 def _first_host_id(page: DetectionPage) -> int | None:
@@ -135,6 +137,15 @@ class GridView(Protocol):
         """Which of these neutral finding source keys the grid holds for source ``qualys``."""
         ...
 
+    def provider_holdings(self, instance_ids: Iterable[str]) -> list[tuple[str, str, bool | None]]:
+        """The provider nodes of these EC2 instances, each as (entity id, entity type, whether Qualys holds it): the
+        instance and each network interface attached to it (req-qualys-lifecycle-7); [] without aws_core."""
+        ...
+
+    def instances_named_current(self, key: str, instance_ids: Iterable[str], except_hosts: Iterable[str]) -> set[str]:
+        """Of these EC2 instance ids, those a current Qualys host still names, other than these hosts of ``key``."""
+        ...
+
     def default_dimensions(self, entity_type: str) -> dict[str, str]: ...
 
     def held_keys(self, entity_type: str, keys: Iterable[tuple[str, ...]]) -> set[tuple[str, ...]] | None:
@@ -206,6 +217,11 @@ class Run:
     absence_retires: bool = False
     #: The run configuration's ignored_leaves_open_set (Q47c, Q50; qualys-tap#150).
     ignored_leaves_open_set: bool = False
+    #: The run configuration's lifecycle settings (req-qualys-lifecycle; George, Q207, Q208). A file load carries no run
+    #: configuration, so it retires, suspends and tombstones nothing.
+    retire_on: frozenset[str] = frozenset()
+    suspend_on: frozenset[str] = frozenset()
+    provider_nodes: str = "none"
 
 
 @dataclass
@@ -234,6 +250,9 @@ class Result:
     #: them (qualys-tap#147). The seal is the one batch that withdraws anything, so a run whose write stops short
     #: withdraws nothing by absence.
     seal_refs: set[str] = field(default_factory=set)
+    #: Refs of hosts this run withdrew for what it read of them (a retire state, req-qualys-lifecycle-3): written with
+    #: their own records, not in the seal, which carries only what absence withdrew.
+    read_withdrawn: set[str] = field(default_factory=set)
 
     def count(self, name: str, n: int = 1) -> None:
         self.counters[name] = self.counters.get(name, 0) + n
@@ -394,7 +413,8 @@ def _host_node(ref: str, key: str, record: dict[str, Any], result: Result) -> di
     return envelope(ref, QualysHost, fields.get("dns") or fields.get("ip") or f"host {record['host_id']}", fields)
 
 
-def _detection_node(ref: str, key: str, host_id: str, os_name: Any, record: dict[str, Any], result: Result, ignore_run: str | None = None) -> dict[str, Any]:
+def _detection_node(ref: str, key: str, host_id: str, os_name: Any, record: dict[str, Any], result: Result, ignore_run: str | None = None,
+                    held_for: tuple[str, str] | None = None) -> dict[str, Any]:
     where = f"detection {host_id}/{record['qid']}/{record['unique_vuln_id']}"
     fields = {"subscription_key": key, "host_id": host_id, "qid": record["qid"], "unique_vuln_id": record["unique_vuln_id"]}
     fields.update(_carry(QualysDetection, record, _DETECTION_FIELDS, result, where))
@@ -405,12 +425,19 @@ def _detection_node(ref: str, key: str, host_id: str, os_name: Any, record: dict
     fields["withdrawn_in_run"] = None
     fields["withdrawal_reason"] = None
     # The operator's decision in Qualys, honoured where the run configuration opts in (ignore_run is the run's id then;
-    # George, Q47c, Q50). A fix is still a fix; a detection no longer flagged is open again when next read.
+    # George, Q47c, Q50). A fix is still a fix; a detection no longer flagged is open again when next read. It comes
+    # before the host's lifecycle: a start reopens what the lifecycle withdrew, and must never reopen an ignored one.
     if ignore_run is not None and not fixed and "1" in (record.get("is_ignored"), record.get("is_disabled")):
         fields["state"] = "withdrawn"
         fields["withdrawn_in_run"] = ignore_run
         fields["withdrawal_reason"] = IGNORED_IN_QUALYS
         result.count("detections_withdrawn_ignored")
+    # The host's own lifecycle, where the run configuration lists it (``held_for`` is (reason, run id) then;
+    # req-qualys-lifecycle-3, -4).
+    elif held_for is not None and not fixed:
+        fields["state"] = "withdrawn"
+        fields["withdrawal_reason"], fields["withdrawn_in_run"] = held_for
+        result.count("detections_withdrawn_retired" if held_for[0] == HOST_RETIRED else "detections_withdrawn_suspended")
     # Exactly one parse state per detection (req-qualys-parsers-1); the result text itself is stored unchanged.
     parsed = parsers.parse({"qid": record["qid"], "results": record.get("results"), "os": os_name})
     fields["parse_state"] = parsed.state
@@ -613,27 +640,103 @@ def _neutral(key: str, grid: GridView, result: Result, run_detections: dict[str,
 _HOST_REFERENCES = (shared_host.TRACKS_HOST, "TRACKS_EC2_INSTANCE__qualys")
 
 
-def _keep_ignored_since(key: str, grid: GridView, result: Result, run_detections: dict[str, list[neutral.Detection]]) -> None:
-    """A detection read ignored again keeps the run that first withdrew it, so a re-read changes nothing (X7).
+def _keep_withdrawn_since(key: str, grid: GridView, result: Result, run_detections: dict[str, list[neutral.Detection]]) -> None:
+    """A detection read withdrawn again for the same reason keeps the run that first withdrew it, so a re-read changes
+    nothing (X7): ignored in Qualys, or its host still in a listed lifecycle state (req-qualys-lifecycle).
 
-    Without this every run would stamp its own id on a detection still ignored, and the finding's ``withdrawn_at``
-    would move to the latest run instead of saying when the operator's decision first took effect.
+    Without this every run would stamp its own id on a detection still withdrawn, and the finding's ``withdrawn_at``
+    would move to the latest run instead of saying when the operator's decision, or the stop, first took effect.
     """
-    ignored = {(host_id, d.qid, d.unique_vuln_id): d for host_id, dets in run_detections.items() for d in dets
-               if d.ref is not None and d.withdrawal_reason == IGNORED_IN_QUALYS}
-    if not ignored:
+    kept = (IGNORED_IN_QUALYS, *LIFECYCLE_REASONS)
+    read = {(host_id, d.qid, d.unique_vuln_id): d for host_id, dets in run_detections.items() for d in dets
+            if d.ref is not None and d.withdrawal_reason in kept}
+    if not read:
         return
-    held = grid.host_detections(key, {host_id for host_id, _, _ in ignored})
-    since = {(host_id, row["qid"], row["unique_vuln_id"]): row["withdrawn_in_run"] for host_id, rows in held.items() for row in rows
-             if row.get("state") == "withdrawn" and row.get("withdrawal_reason") == IGNORED_IN_QUALYS and row.get("withdrawn_in_run")}
+    held = grid.host_detections(key, {host_id for host_id, _, _ in read})
+    since = {(host_id, row["qid"], row["unique_vuln_id"]): (row["withdrawal_reason"], row["withdrawn_in_run"]) for host_id, rows in held.items()
+             for row in rows if row.get("state") == "withdrawn" and row.get("withdrawal_reason") in kept and row.get("withdrawn_in_run")}
     if not since:
         return
-    starts = grid.run_starts(key, set(since.values()))
+    starts = grid.run_starts(key, {run_id for _, run_id in since.values()})
     written = {n["entity"]["ref"]: n["node"] for n in result.nodes if n["entity"]["entity_type"] == QualysDetection.ENTITY_TYPE}
-    for parts, detection in ignored.items():
-        if parts in since:
-            written[detection.ref]["withdrawn_in_run"] = since[parts]
-            detection.withdrawn_at = starts.get(since[parts])
+    for parts, detection in read.items():
+        if parts in since and since[parts][0] == detection.withdrawal_reason:
+            written[detection.ref]["withdrawn_in_run"] = since[parts][1]
+            detection.withdrawn_at = starts.get(since[parts][1])
+
+
+def _lifecycle(key: str, run: Run, grid: GridView, result: Result, seen_hosts: set[str], held_reason: dict[str, str],
+               seen_detections: set[tuple[str, str, str]], run_detections: dict[str, list[neutral.Detection]]) -> None:
+    """What each host's lifecycle does to the detections this read did not return (req-qualys-lifecycle-3 to -5).
+
+    On a host read in a listed state, each open detection the grid holds is withdrawn with the host's reason, as the
+    returned ones were. On any other host read, each detection withdrawn for its lifecycle is open again, so a start
+    reopens without waiting for a rescan; one the read returned was written as Qualys reports it. A host read in a
+    retire state again keeps the run that first withdrew it. These ride with the run's own records, not the seal:
+    they follow from what this read says about the host, not from what it did not return.
+    """
+    if not seen_hosts:
+        return
+    held = grid.host_detections(key, seen_hosts)
+    hosts = grid.host_records(key, [h for h in held_reason if held_reason[h] == HOST_RETIRED])
+    for node in result.nodes:
+        host_id = node["node"].get("host_id")
+        if node["entity"]["ref"] in result.read_withdrawn and hosts.get(host_id, {}).get("state") == "withdrawn" and hosts[host_id].get("withdrawn_in_run"):
+            node["node"]["withdrawn_in_run"] = hosts[host_id]["withdrawn_in_run"]
+    for host_id in sorted(held):
+        reason = held_reason.get(host_id)
+        for row in sorted(held[host_id], key=lambda r: (int(r["qid"]) if str(r["qid"]).isdigit() else 0, r["qid"], r["unique_vuln_id"])):
+            parts = (host_id, row["qid"], row["unique_vuln_id"])
+            if parts in seen_detections:
+                if reason is None and row.get("state") == "withdrawn" and row.get("withdrawal_reason") in LIFECYCLE_REASONS:
+                    result.count("detections_reopened_lifecycle")
+                continue
+            # Open, or withdrawn for the host's other lifecycle state (a stop, then a termination): the host's state now
+            # gives the reason, as it does for a returned detection (PR #174 review, round 2).
+            switched = row.get("state") == "withdrawn" and row.get("withdrawal_reason") in LIFECYCLE_REASONS and row.get("withdrawal_reason") != reason
+            if reason is not None and (row.get("state") == "open" or switched):
+                change = {"state": "withdrawn", "resolution_source": None, "withdrawn_in_run": run.run_id, "withdrawal_reason": reason}
+                withdrawn_at = run.started_at
+                result.count("detections_withdrawn_retired" if reason == HOST_RETIRED else "detections_withdrawn_suspended")
+            elif reason is None and row.get("state") == "withdrawn" and row.get("withdrawal_reason") in LIFECYCLE_REASONS:
+                change = {"state": "open", "resolution_source": None, "withdrawn_in_run": None, "withdrawal_reason": None}
+                withdrawn_at = None
+                result.count("detections_reopened_lifecycle")
+            else:
+                continue
+            ref = "ld" + "-".join(parts)
+            fields = {"subscription_key": key, "host_id": host_id, "qid": row["qid"], "unique_vuln_id": row["unique_vuln_id"], **change}
+            result.nodes.append(envelope(ref, QualysDetection, f"QID {row['qid']} on host {host_id}", fields))
+            # Handled here, so absence does not withdraw it again in the seal.
+            seen_detections.add(parts)
+            run_detections.setdefault(host_id, []).append(neutral.Detection(
+                row["qid"], row["unique_vuln_id"], change["state"], row.get("severity"), row.get("first_found_datetime"), row.get("package_observations"), ref,
+                withdrawal_reason=change["withdrawal_reason"], withdrawn_at=withdrawn_at))
+
+
+def _retire_provider_nodes(key: str, grid: GridView, result: Result, retired: dict[str, Any], named_live: set[str]) -> None:
+    """Tombstone the provider nodes of each host read in a retire state, where Qualys holds them (req-qualys-lifecycle-7).
+
+    The EC2 instance and each network interface attached to it, decided per node by the test ``req-qualys-aws-7`` uses:
+    the batch that last changed it and the batch that last observed it were both this plugin's. A node another source
+    holds, or one whose holder cannot be shown, is left alone and counted. Shared network records are never tombstoned.
+    The tombstones ride in the seal with the shared host's retirements; core ends their edges with them.
+    """
+    instances = {i for i in retired.values() if isinstance(i, str) and i}
+    # An instance another host still names as current, read now or held, is in use: never tombstoned (PR #174 review).
+    in_use = (instances & named_live) | grid.instances_named_current(key, instances, retired)
+    if in_use:
+        result.count("provider_nodes_kept_named_by_a_current_host", len(in_use))
+    instances -= in_use
+    if not instances:
+        return
+    reason = "qualys: the host was read in a retire_on lifecycle state, and Qualys created and still holds this provider node"
+    for entity_id, entity_type, qualys in grid.provider_holdings(instances):
+        if qualys:
+            result.retirements.append({"entity_id": entity_id, "entity_type": entity_type, "reason": reason})
+            result.count("provider_nodes_retired")
+        else:
+            result.count("provider_nodes_kept_holder_unknown" if qualys is None else "provider_nodes_kept_held_by_another_source")
 
 
 def _reference_claims(key: str, result: Result, returned: set[str]) -> None:
@@ -673,7 +776,8 @@ def _absence(key: str, run: Run, grid: GridView, result: Result, fully_complete:
     earlier read withdrew, which a window read need not return; it makes the next read complete (Q48c). A fully
     complete read reads it whole and clears that.
     """
-    returning = [h for h, row in grid.host_records(key, seen_hosts).items() if row.get("state") == "withdrawn"]
+    # A host read in a retire state again is still withdrawn, not returning (req-qualys-lifecycle-3).
+    returning = [h for h, row in grid.host_records(key, seen_hosts).items() if row.get("state") == "withdrawn" and f"h{h}" not in result.read_withdrawn]
     if fully_complete:
         sub_node["node"]["complete_read_due"] = None
     elif returning:
@@ -855,6 +959,10 @@ def decompose(run: Run, pages: list[DetectionPage], kb_pages: list[KnowledgeBase
     run_detections: dict[str, list[neutral.Detection]] = {}
     host_names: dict[str, str] = {}
     qids_named: set[str] = set()
+    #: Each host read in a lifecycle state the configuration lists, and the reason its detections are withdrawn.
+    held_reason: dict[str, str] = {}
+    #: Each host read in a retire state, and the EC2 instance it names (None when it names none).
+    retired_instances: dict[str, Any] = {}
     for number, page in enumerate(pages):
         partly = False
         for host in page.hosts:
@@ -871,6 +979,18 @@ def decompose(run: Run, pages: list[DetectionPage], kb_pages: list[KnowledgeBase
                 result.nodes.append(_host_node(host_ref, key, host, result))
                 host_names[host_id] = result.nodes[-1]["entity"]["name"]
                 _want_ec2(host_ref, host, ec2_wanted, result)
+                word = lifecycle.lifecycle(host)
+                result.count(f"hosts_lifecycle_{word}")
+                if word != lifecycle.UNKNOWN and word in run.retire_on:
+                    held_reason[host_id] = HOST_RETIRED
+                    retired_instances[host_id] = host.get("cloud_resource_id")
+                    host_node = result.nodes[-1]["node"]
+                    host_node["state"], host_node["withdrawn_in_run"] = "withdrawn", run.run_id
+                    result.read_withdrawn.add(host_ref)
+                    result.count("hosts_retired")
+                elif word != lifecycle.UNKNOWN and word in run.suspend_on:
+                    held_reason[host_id] = HOST_SUSPENDED
+                    result.count("hosts_suspended")
             for detection in host["detections"]:
                 parts = (host_id, detection.get("qid"), detection.get("unique_vuln_id"))
                 if not (_keyable(parts[1], QualysDetection, "qid") and parts[1].isdigit() and _keyable(parts[2], QualysDetection, "unique_vuln_id")):
@@ -883,7 +1003,8 @@ def decompose(run: Run, pages: list[DetectionPage], kb_pages: list[KnowledgeBase
                 seen_detections.add(parts)
                 ref = "d" + "-".join(parts)
                 result.nodes.append(_detection_node(ref, key, host_id, host.get("os"), detection, result,
-                                                    run.run_id if run.ignored_leaves_open_set else None))
+                                                    run.run_id if run.ignored_leaves_open_set else None,
+                                                    (held_reason[host_id], run.run_id) if host_id in held_reason else None))
                 written = result.nodes[-1]["node"]
                 run_detections.setdefault(host_id, []).append(neutral.Detection(
                     parts[1], parts[2], written["state"], written.get("severity"), written.get("first_found_datetime"), written["package_observations"], ref,
@@ -901,8 +1022,8 @@ def decompose(run: Run, pages: list[DetectionPage], kb_pages: list[KnowledgeBase
     # A complete read with no read time cannot say when the data was read, so it records no complete read and
     # withdraws nothing; a live run sets read_at to its own start, a file run to Qualys's response time.
     fully_complete = read_kind == COMPLETE and not result.partly_read_pages and run.read_at is not None and run.walk_complete is not False
-    if run.ignored_leaves_open_set:
-        _keep_ignored_since(key, grid, result, run_detections)
+    _lifecycle(key, run, grid, result, seen_hosts, held_reason, seen_detections, run_detections)
+    _keep_withdrawn_since(key, grid, result, run_detections)
     if run.absence_retires:
         _absence(key, run, grid, result, fully_complete, seen_hosts, seen_detections, run_detections, host_names, sub_node)
     _inventory(key, run, grid, result, seen_hosts)
@@ -922,7 +1043,11 @@ def decompose(run: Run, pages: list[DetectionPage], kb_pages: list[KnowledgeBase
         result.count(name, n)
     minted: set[str] | None = None
     if run.aws:
-        aws = aws_mint.mint((h for page in pages for h in page.hosts), grid, run.host_assets or {}, network_owner=run.aws_network_owner)
+        # A host read in a retire state mints nothing while provider_nodes is minted: its records would be tombstoned
+        # by this same run, and minted again by the next (req-qualys-lifecycle-7).
+        skipped = set(retired_instances) if run.provider_nodes == "minted" else set()
+        aws = aws_mint.mint((h for page in pages for h in page.hosts if h.get("host_id") not in skipped), grid, run.host_assets or {},
+                            network_owner=run.aws_network_owner)
         if not aws.absent:
             # Shared records: written before the hosts whose EC2 link names an instance by key.
             result.nodes.extend(aws.nodes)
@@ -931,6 +1056,10 @@ def decompose(run: Run, pages: list[DetectionPage], kb_pages: list[KnowledgeBase
                 result.count(name, n)
             minted = aws.instances
     warnings.extend(_link_ec2(ec2_wanted, grid, result, minted))
+    if run.provider_nodes == "minted":
+        named_live = {h.get("cloud_resource_id") for page in pages for h in page.hosts
+                      if h.get("host_id") not in retired_instances and isinstance(h.get("cloud_resource_id"), str)}
+        _retire_provider_nodes(key, grid, result, retired_instances, named_live)
     if run.aws:
         _represents(host_ends, grid, result, minted)
 
@@ -1089,7 +1218,8 @@ def documents(result: Result, run: Run, *, max_keys: int | None = None) -> list[
     # withdrawn because Qualys reports it ignored was read this run, so it rides with its host in the body.
     withdrawn = [n for n in result.nodes if n["entity"]["ref"] not in _HUBS and (
         n["entity"]["ref"] in result.seal_refs
-        or (n["entity"]["entity_type"] in (QualysHost.ENTITY_TYPE, QualysTag.ENTITY_TYPE) and n["node"].get("withdrawn_in_run") == run.run_id))]
+        or (n["entity"]["entity_type"] in (QualysHost.ENTITY_TYPE, QualysTag.ENTITY_TYPE) and n["node"].get("withdrawn_in_run") == run.run_id
+            and n["entity"]["ref"] not in result.read_withdrawn))]
     withdrawn_refs = {n["entity"]["ref"] for n in withdrawn}
     seal_refs = set(_HUBS) | withdrawn_refs
     body = [n for n in result.nodes if n["entity"]["ref"] not in _HUBS and n["entity"]["ref"] not in withdrawn_refs]

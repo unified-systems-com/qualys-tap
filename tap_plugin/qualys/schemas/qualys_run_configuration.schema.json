@@ -13,7 +13,10 @@
     "account",
     "complete_read_interval_hours",
     "absence_retires",
-    "ignored_leaves_open_set"
+    "ignored_leaves_open_set",
+    "retire_on",
+    "suspend_on",
+    "provider_nodes"
   ],
   "properties": {
     "scope": {
@@ -260,6 +263,40 @@
     "ignored_leaves_open_set": {
       "description": "Whether a detection Qualys reports with IS_IGNORED or IS_DISABLED set to 1 leaves the open set (George, Q47c, Q50; qualys-tap#150). true: it is withdrawn with the reason 'ignored in Qualys', honouring the operator's decision in Qualys, and its neutral findings leave the open set as withdrawn unless another open detection keeps them open; a detection un-ignored later is open again. A detection Qualys reports Fixed is resolved either way. false: both flags are stored and not acted on. Required, with no default.",
       "type": "boolean"
+    },
+    "retire_on": {
+      "description": "Lifecycle words (req-qualys-lifecycle; George, Q207, 2026-12-17) in which a host is withdrawn with its open detections, the reason 'host retired at source'; its neutral findings are withdrawn as target_retired_at_source, never resolved. A host's word comes from the documented lifecycle table (tap_plugin/qualys/lifecycle.py); 'unknown' is never accepted, so a state the table does not hold changes nothing. A word may not also be in suspend_on. [] retires nothing. Required, with no default.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "running",
+          "stopped",
+          "terminated"
+        ]
+      },
+      "uniqueItems": true
+    },
+    "suspend_on": {
+      "description": "Lifecycle words (req-qualys-lifecycle; George, Q207, 2026-12-17) in which a host stays current but its open detections are withdrawn with the reason 'host suspended at source', its neutral findings as suspended_at_source, never resolved; they reopen as soon as a run reads the host in a state on neither list, without waiting for a rescan, and keep first_detected_at. 'unknown' is never accepted. A word may not also be in retire_on. [] suspends nothing. Required, with no default.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "running",
+          "stopped",
+          "terminated"
+        ]
+      },
+      "uniqueItems": true
+    },
+    "provider_nodes": {
+      "description": "What happens to the provider nodes of a host read in a retire_on state (req-qualys-lifecycle-7; George, Q208, 2026-12-17). minted: its EC2 instance and the network interfaces attached to it are tombstoned where Qualys created and still holds them (the same test as req-qualys-aws-7); a node aws_core or another source holds is left alone and counted; and no AWS record is minted for that host. none: provider nodes are left as they are. Required, with no default.",
+      "type": "string",
+      "enum": [
+        "none",
+        "minted"
+      ]
     }
   }
 }

@@ -152,6 +152,9 @@ def _settings(**overrides: Any) -> dict[str, Any]:
         "complete_read_interval_hours": 168,
         "absence_retires": False,
         "ignored_leaves_open_set": False,
+        "retire_on": [],
+        "suspend_on": [],
+        "provider_nodes": "none",
     }
     settings.update(overrides)
     return {k: v for k, v in settings.items() if v is not None}

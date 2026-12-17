@@ -56,6 +56,7 @@ from tap_plugin.qualys.credential import (
     settings_2_to_3,
     settings_3_to_4,
     settings_4_to_5,
+    settings_5_to_6,
 )
 from tap_plugin.qualys.decompose import Run, decompose, documents
 from tap_plugin.qualys.read_kind import NARROWER
@@ -148,9 +149,10 @@ class QualysCollector(CollectorBase):
     CONFIG_SCHEMA: ClassVar[dict[str, Any]] = settings_schema()
     # Version 2 added the scope filters (req-qualys-scope-filters), version 3 the AWS network owner (req-qualys-aws-4),
     # version 4 moved the subscription label into the envelope as instance_name (owner ruling IR1), version 5 made the
-    # complete-read interval a declared setting (George, Q48e); each step refuses rather than fill a setting in.
-    CONFIG_SCHEMA_VERSION: ClassVar[int] = 5
-    CONFIG_MIGRATIONS: ClassVar[dict[int, Any]] = {2: settings_1_to_2, 3: settings_2_to_3, 4: settings_3_to_4, 5: settings_4_to_5}
+    # complete-read interval a declared setting (George, Q48e), version 6 the host lifecycle settings (George, Q207, Q208);
+    # each step refuses rather than fill a setting in.
+    CONFIG_SCHEMA_VERSION: ClassVar[int] = 6
+    CONFIG_MIGRATIONS: ClassVar[dict[int, Any]] = {2: settings_1_to_2, 3: settings_2_to_3, 4: settings_3_to_4, 5: settings_4_to_5, 6: settings_5_to_6}
     # Two runs of one configuration read the same subscription: they serialize on hold_subscription and the
     # later one writes nothing, so a second concurrent run only spends reads.
     OVERLAP_WITHIN_CONFIGURATION: ClassVar[bool] = False
@@ -347,6 +349,9 @@ class QualysCollector(CollectorBase):
             read_kind=got.read_kind if detections_on else NARROWER,
             absence_retires=subscription.absence_retires,
             ignored_leaves_open_set=subscription.ignored_leaves_open_set,
+            retire_on=subscription.retire_on,
+            suspend_on=subscription.suspend_on,
+            provider_nodes=subscription.provider_nodes,
             started_at=started,
             read_at=started,
             applied_filter=got.applied_filter,

@@ -14,6 +14,8 @@ WITHDRAWAL_REASONS = (
     "absent from a complete read",  # the host is still reported, this detection is not (absence_retires)
     "host absent from a complete read",  # the host itself left the standing scope (absence_retires)
     "ignored in Qualys",  # IS_IGNORED or IS_DISABLED is 1: the operator's decision in Qualys (ignored_leaves_open_set)
+    "host retired at source",  # the host was read in a retire_on lifecycle state (req-qualys-lifecycle-3)
+    "host suspended at source",  # the host was read in a suspend_on lifecycle state (req-qualys-lifecycle-4)
 )
 
 #: The four parse states (req-qualys-parsers-1).

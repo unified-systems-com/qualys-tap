@@ -34,6 +34,7 @@ Two run-configuration settings let an operator choose otherwise. Each one **with
 
 - `absence_retires`: after a fully complete read, the open detections it did not return are withdrawn (`req-qualys-states-10`).
 - `ignored_leaves_open_set`: a detection Qualys reports ignored or disabled is withdrawn (`req-qualys-states-11`).
+- `retire_on` and `suspend_on`: a host whose cloud provider reports it in one of the listed lifecycle states (`running`, `stopped`, `terminated`, from the table in `tap_plugin/qualys/lifecycle.py`) has its open detections withdrawn. In a retire state the host is withdrawn too. In a suspend state it stays current, and its detections reopen as soon as a run reads it running again, with their first-detected time unchanged (`req-qualys-lifecycle`).
 
 ## Standing it up
 
@@ -44,6 +45,18 @@ scripts/spawn-session.sh <label> --from 'git+https://github.com/unified-systems-
 ```
 
 The in-package `ci` record (`tap_plugin/qualys/boot/ci.boot.json`) installs exactly the plugins this one depends on: `computing_core`, `compliance_core` and `aws_core`. Run the tests in that stack with `pytest --pyargs tap_plugin.qualys`.
+
+## Upgrading to v0.22.0
+
+v0.22.0 acts on a host's cloud lifecycle (qualys-tap#169, #171; George, Q207 and Q208). It is a breaking change: **every run configuration must declare three new settings before you upgrade** (settings schema version 6). None of them has a default. A configuration that lacks any of them is refused, naming each one.
+
+- `retire_on`: the lifecycle words in which a host is withdrawn with its open detections, for example `["terminated"]`.
+- `suspend_on`: the lifecycle words in which a host's open detections leave the open set until it runs again, for example `["stopped"]`. A word may be in one list only, and `unknown` is in neither.
+- `provider_nodes`: `minted` tombstones a retired host's EC2 instance and attached interfaces where Qualys created them and still holds them. `none` leaves them.
+
+Declaring `[]`, `[]` and `none` changes nothing about what a run does. EC2 is the only provider in the lifecycle table so far, so any other host reads `unknown` and is never retired or suspended.
+
+- **Consumers.** A suspended or retired finding is `withdrawn` (`suspended_at_source`, `target_retired_at_source`), never remediated. fedramp_20x_vdr closes the exposure and reopens it on a start with a new `opened_at`. Its deadlines count from `first_detected_at`, which a stop and a start do not change. The exposure's person and analyzer records lapse on the reopen (Q201c).
 
 ## Upgrading to v0.20.0
 

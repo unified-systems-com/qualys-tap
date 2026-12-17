@@ -184,15 +184,8 @@ class GridStore:
     def instance_holdings(self, instance_ids: Iterable[str]) -> dict[str, Any]:
         """Of these ids, the EC2 instances the grid holds, each with whether this plugin holds it (req-qualys-aws-7).
 
-        Who holds an instance is read from the grid itself: the spine's pointers to the batch that last changed it and
-        the batch that last observed it (``req-grid-entity-batch-pointers``), and each batch's declared ``source``. Both
-        written by this plugin's batches means Qualys holds it: Qualys changes only an instance it minted or holds, so
-        the last change being its own means no other source has changed it since, and the last observation being its
-        own means no other source has read it since. A pointer that is empty, or names a batch no longer on the grid,
-        leaves the holder unknown. Read only; empty without aws_core.
+        Who holds an instance is read by :func:`qualys_holds`. Read only; empty without aws_core.
         """
-        from tap_grid.models import Batch
-
         try:
             instance = apps.get_model("aws_core", "Ec2Instance")
         except LookupError:
@@ -201,16 +194,49 @@ class GridStore:
         if not ids:
             return {}
         rows = list(instance.objects.filter(instance_id__in=ids).select_related("entity"))
-        pointers = {b for r in rows for b in (r.entity.last_changed_batch_id, r.entity.last_observed_batch_id) if b is not None}
-        sources = dict(Batch.objects.filter(entity_id__in=pointers).values_list("entity_id", "source"))
-        out: dict[str, Any] = {}
-        for row in rows:
-            batches = (row.entity.last_changed_batch_id, row.entity.last_observed_batch_id)
-            known = [sources.get(b) for b in batches if b is not None]
-            qualys = None if len(known) < len(batches) or None in known else all(s == BATCH_SOURCE for s in known)
-            out[row.instance_id] = Holding(version=row.entity.version, name=row.entity.name, dimensions=dict(row.entity.dimensions),
-                                           state=row.state, qualys=qualys)
-        return out
+        holds = qualys_holds([r.entity for r in rows])
+        return {row.instance_id: Holding(version=row.entity.version, name=row.entity.name, dimensions=dict(row.entity.dimensions),
+                                         state=row.state, qualys=holds[row.entity_id]) for row in rows}
+
+    def provider_holdings(self, instance_ids: Iterable[str]) -> list[tuple[str, str, bool | None]]:
+        """The provider nodes of these EC2 instances, each as (entity id, entity type, whether this plugin holds it): the
+        live instance, and each live network interface ``ATTACHED_TO_INSTANCE`` it and to no other live instance
+        (req-qualys-lifecycle-7). An interface is listed only with an instance this plugin holds: one attached to an
+        instance another source holds is part of that source's record and is never tombstoned (PR #174 review, round 3).
+        Read only; [] without aws_core."""
+        from tap_grid.models import Edge, Entity
+
+        try:
+            instance = apps.get_model("aws_core", "Ec2Instance")
+        except LookupError:
+            return []
+        ids = list(instance_ids)
+        if not ids:
+            return []
+        rows = list(instance.objects.filter(instance_id__in=ids).select_related("entity"))
+        retiring = {r.entity_id for r in rows}
+        # Live edges only (the default manager leaves tombstoned ones out). An interface also attached, live, to an
+        # instance not being retired is that instance's now, and is left out (PR #174 review).
+        links = list(Edge.objects.filter(edge_type=ATTACHED_TO_INSTANCE, from_entity_id__in=Edge.objects.filter(
+            edge_type=ATTACHED_TO_INSTANCE, to_entity_id__in=retiring).values("from_entity_id")).values_list("from_entity_id", "to_entity_id"))
+        elsewhere = {f for f, t in links if t not in retiring}
+        attached = {f for f, t in links if t in retiring} - elsewhere
+        instance_holds = qualys_holds([r.entity for r in rows])
+        kept = {r.entity_id for r in rows if not instance_holds[r.entity_id]}
+        attached -= {f for f, t in links if t in kept}
+        interfaces = list(Entity.objects.filter(id__in=attached, entity_type=INTERFACE_TYPE, deleted_at__isnull=True))
+        holds = {**instance_holds, **qualys_holds(interfaces)}
+        return sorted((str(e.id), e.entity_type, holds[e.id]) for e in [r.entity for r in rows] + interfaces)
+
+    def instances_named_current(self, key: str, instance_ids: Iterable[str], except_hosts: Iterable[str]) -> set[str]:
+        """Of these EC2 instance ids, those a current Qualys host still names, in any subscription, other than these hosts
+        of subscription ``key`` (req-qualys-lifecycle-7)."""
+        ids = list(instance_ids)
+        if not ids:
+            return set()
+        rows = QualysHost.objects.filter(cloud_resource_id__in=ids, state="current").values_list("subscription_key", "host_id", "cloud_resource_id")
+        skip = set(except_hosts)
+        return {iid for sub, host_id, iid in rows if not (sub == key and host_id in skip)}
 
     def ec2_instances(self, instance_ids: Iterable[str]) -> set[str] | None:
         """Of these ids, those aws_core holds by exact ``instance_id``; None when aws_core is not installed.
@@ -226,6 +252,33 @@ class GridStore:
         if not ids:
             return set()
         return set(instance.objects.filter(instance_id__in=ids).values_list("instance_id", flat=True))
+
+
+#: aws_core's interface-to-instance edge and the interface type it starts from (req-qualys-lifecycle-7).
+ATTACHED_TO_INSTANCE = "ATTACHED_TO_INSTANCE__aws_core"
+INTERFACE_TYPE = "aws_core__aws_ec2_network_interface"
+
+
+def qualys_holds(entities: list[Any]) -> dict[Any, bool | None]:
+    """Whether this plugin holds each entity, by its id (req-qualys-aws-7, req-qualys-lifecycle-7).
+
+    Read from the grid itself: the spine's pointers to the batch that last changed it and the batch that last observed
+    it (``req-grid-entity-batch-pointers``), and each batch's declared ``source``. Both written by this plugin's batches
+    means Qualys holds it: Qualys changes only a node it minted or holds, so the last change being its own means no other
+    source has changed it since, and the last observation being its own means no other source has read it since. True
+    when both are this plugin's, False when either is another source's, None when a pointer is empty or names a batch
+    no longer on the grid.
+    """
+    from tap_grid.models import Batch
+
+    pointers = {b for e in entities for b in (e.last_changed_batch_id, e.last_observed_batch_id) if b is not None}
+    sources = dict(Batch.objects.filter(entity_id__in=pointers).values_list("entity_id", "source"))
+    out: dict[Any, bool | None] = {}
+    for entity in entities:
+        batches = (entity.last_changed_batch_id, entity.last_observed_batch_id)
+        known = [sources.get(b) for b in batches if b is not None]
+        out[entity.id] = None if len(known) < len(batches) or None in known else all(s == BATCH_SOURCE for s in known)
+    return out
 
 
 def legacy_subscriptions() -> list[str]:

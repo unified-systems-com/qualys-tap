@@ -10,15 +10,15 @@ from datetime import UTC, datetime
 from typing import Any, ClassVar
 
 import pytest
+import tap_plugin.aws_core.models  # trigger model registration
+import tap_plugin.compliance_core.models  # trigger model registration
+import tap_plugin.computing_core.models  # trigger model registration
 from django.apps import apps
 from tap_grid.grift.importer import grift_import
 from tap_grid.grift.upgrade import build_header
 from tap_grid.models import Entity
 from tap_grid.registry import get_model_class
 
-import tap_plugin.aws_core.models  # trigger model registration
-import tap_plugin.compliance_core.models  # trigger model registration
-import tap_plugin.computing_core.models  # trigger model registration
 import tap_plugin.qualys.models  # noqa: F401 — trigger model registration
 from tap_plugin.qualys import credential as cred
 from tap_plugin.qualys import lifecycle, neutral

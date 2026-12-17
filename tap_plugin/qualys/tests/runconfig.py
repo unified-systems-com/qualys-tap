@@ -51,6 +51,9 @@ def split(legacy: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         "complete_read_interval_hours": legacy.get("complete_read_interval_hours", 168),
         "absence_retires": legacy.get("absence_retires", False),
         "ignored_leaves_open_set": legacy.get("ignored_leaves_open_set", False),
+        "retire_on": legacy.get("retire_on", []),
+        "suspend_on": legacy.get("suspend_on", []),
+        "provider_nodes": legacy.get("provider_nodes", "none"),
     }
     return data, settings
 

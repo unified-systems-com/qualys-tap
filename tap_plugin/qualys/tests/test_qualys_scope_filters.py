@@ -29,6 +29,9 @@ def _settings(scope: dict[str, Any]) -> dict[str, Any]:
         "complete_read_interval_hours": 168,
         "absence_retires": False,
         "ignored_leaves_open_set": False,
+        "retire_on": [],
+        "suspend_on": [],
+        "provider_nodes": "none",
     }
 
 

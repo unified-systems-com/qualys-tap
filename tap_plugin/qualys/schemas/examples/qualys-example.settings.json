@@ -6,5 +6,8 @@
   "account": {"source": "gateway_token"},
   "complete_read_interval_hours": 168,
   "absence_retires": false,
-  "ignored_leaves_open_set": false
+  "ignored_leaves_open_set": false,
+  "retire_on": ["terminated"],
+  "suspend_on": ["stopped"],
+  "provider_nodes": "none"
 }

@@ -102,6 +102,12 @@ class Subscription:
     absence_retires: bool
     #: Whether a detection Qualys reports ignored or disabled is withdrawn (Q47c, Q50; qualys-tap#150).
     ignored_leaves_open_set: bool
+    #: Lifecycle words in which a host is withdrawn with its open detections (req-qualys-lifecycle; Q207).
+    retire_on: frozenset[str]
+    #: Lifecycle words in which a host's open detections leave the open set, the host kept current (Q207).
+    suspend_on: frozenset[str]
+    #: ``none`` or ``minted``: whether a retired host's provider nodes Qualys holds are tombstoned (Q208).
+    provider_nodes: str
 
     @property
     def standing_scope(self) -> dict[str, Any]:
@@ -261,6 +267,27 @@ def settings_4_to_5(settings: dict[str, Any]) -> dict[str, Any]:
     return settings
 
 
+def settings_5_to_6(settings: dict[str, Any]) -> dict[str, Any]:
+    """The run-configuration step from schema version 5 to 6 (George, Q207, Q208; req-qualys-lifecycle): pure, never filling in.
+
+    Version 6 requires ``retire_on``, ``suspend_on`` and ``provider_nodes``. Settings that already declare all three pass
+    through. Settings that do not are refused, naming each missing one, because which provider states withdraw a host
+    or set its detections aside, and whether Qualys tombstones what it minted, are the operator's to say.
+    """
+    hints = {
+        "retire_on": "the lifecycle words (running, stopped, terminated) in which a host is withdrawn with its open detections "
+        "([] keeps what an earlier version did)",
+        "suspend_on": "the lifecycle words in which a host's open detections leave the open set until it runs again "
+        "([] keeps what an earlier version did)",
+        "provider_nodes": "none or minted: whether a retired host's EC2 instance and interfaces Qualys created are tombstoned "
+        "(none keeps what an earlier version did)",
+    }
+    missing = [name for name in hints if name not in settings]
+    if missing:
+        raise ValueError("version 6 settings must declare " + "; ".join(f"{name}: {hints[name]}" for name in missing))
+    return settings
+
+
 def subscription_from_settings(settings: Mapping[str, Any], instance_name: str) -> Subscription:
     """Validate one run configuration's settings and key them by the envelope's ``instance_name``.
 
@@ -306,6 +333,9 @@ def subscription_from_settings(settings: Mapping[str, Any], instance_name: str) 
         # The schema sets no maximum (no limit without the owner's say, Q91); a value past what a duration can hold
         # is refused here with the rest of the settings instead of failing the run (PR# 159 - qualys-tap review).
         raise SettingsError("complete_read_interval_hours is larger than a duration can hold") from None
+    both = sorted(set(data["retire_on"]) & set(data["suspend_on"]))
+    if both:
+        raise SettingsError(f"{', '.join(both)} is in both retire_on and suspend_on; a lifecycle word may be in one list only")
     networks = data["networks"]
     return Subscription(
         instance_name=instance_name,
@@ -319,6 +349,9 @@ def subscription_from_settings(settings: Mapping[str, Any], instance_name: str) 
         complete_read_interval=complete_read_interval,
         absence_retires=data["absence_retires"],
         ignored_leaves_open_set=data["ignored_leaves_open_set"],
+        retire_on=frozenset(data["retire_on"]),
+        suspend_on=frozenset(data["suspend_on"]),
+        provider_nodes=data["provider_nodes"],
     )
 
 

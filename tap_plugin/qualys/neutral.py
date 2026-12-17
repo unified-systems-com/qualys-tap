@@ -131,7 +131,8 @@ def package_ref(key: PackageKey) -> dict[str, Any]:
 
 #: A detection's withdrawal reason in compliance_core's convention for the finding's ``withdrawal_reason``
 #: (req-compliance-core-finding-status; req-qualys-states-13).
-FINDING_WITHDRAWAL_REASON = dict(zip(WITHDRAWAL_REASONS, ("not_returned", "target_not_returned", "ignored_at_source"), strict=True))
+FINDING_WITHDRAWAL_REASON = dict(zip(WITHDRAWAL_REASONS, ("not_returned", "target_not_returned", "ignored_at_source", "target_retired_at_source",
+                                                         "suspended_at_source"), strict=True))
 
 
 @dataclass

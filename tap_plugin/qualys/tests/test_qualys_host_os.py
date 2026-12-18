@@ -22,6 +22,9 @@ from tap_grid.models import Edge
 from tap_grid.reconcile import RUN_CONFIG_KEY, _apply_edge_authority, run_config
 from tap_grid.registry import get_model_class
 from tap_grid.services import create_node
+from tap_plugin.computing_core.operating_system_identity import (
+    OPERATING_SYSTEM_VERSION_UNKNOWN,
+)
 
 import tap_plugin.qualys.models  # noqa: F401 — trigger model registration
 from tap_plugin.qualys import shared_host
@@ -67,7 +70,7 @@ class TestTheReading:
     def test_a_named_release_is_keyed_as_os_release_spells_it(self, text: str, key: tuple[str, str, str]) -> None:
         assert read(text).key == key
 
-    @pytest.mark.spec("req-qualys-host-os-3")
+    @pytest.mark.spec("req-qualys-host-os-4")
     @pytest.mark.parametrize(
         ("text", "os_id"),
         [
@@ -78,14 +81,15 @@ class TestTheReading:
             ("Amazon Linux", "amzn"),
         ],
     )
-    def test_a_distribution_without_its_version_is_not_given_one(self, text: str, os_id: str) -> None:
+    def test_a_distribution_without_its_version_is_keyed_version_unknown(self, text: str, os_id: str) -> None:
         assert read(text) == Reading(os_id, None)
-        assert read(text).key is None
+        assert read(text).key == (os_id, OPERATING_SYSTEM_VERSION_UNKNOWN, "")
 
     @pytest.mark.spec("req-qualys-host-os-3")
     @pytest.mark.parametrize("text", ["Windows Server 2019", "Red Hat Enterprise Linux / CentOS 7", "", None, 7])
     def test_no_distribution_or_two_is_no_operating_system(self, text: Any) -> None:
         assert read(text) == Reading(None, None)
+        assert read(text).key is None
 
 
 def _page(os_name: bytes, read_at: bytes = READ_AT) -> bytes:
@@ -167,8 +171,20 @@ class TestOnTheGrid:
         assert _system(("amzn", "2", "")) is not None  # only the edge ends; the release stays for any host still on it
 
     @pytest.mark.spec("req-qualys-host-os-2")
-    def test_an_unread_version_retires_nothing(self) -> None:
+    @pytest.mark.spec("req-qualys-host-os-4")
+    def test_a_version_read_later_replaces_the_unknown_one(self) -> None:
+        _two_runs(b"Amazon Linux", b"Amazon Linux 2023")
+        assert _runs() == [("amzn", "2023")]
+
+    @pytest.mark.spec("req-qualys-host-os-4")
+    def test_the_latest_observation_wins_when_the_version_goes_unread(self) -> None:
+        """George, Q245 b: a release once read and now not is the version unknown, not the stale release."""
         _two_runs(b"Amazon Linux 2", b"Amazon Linux")
+        assert _runs() == [("amzn", OPERATING_SYSTEM_VERSION_UNKNOWN)]
+
+    @pytest.mark.spec("req-qualys-host-os-2")
+    def test_an_os_this_run_could_not_name_retires_nothing(self) -> None:
+        _two_runs(b"Amazon Linux 2", b"Windows Server 2019")
         assert _runs() == [("amzn", "2")]
 
     @pytest.mark.spec("req-qualys-host-os-2")
@@ -190,20 +206,19 @@ class TestOnTheGrid:
         assert sent and all(shared_host.RIDES_WITH not in c for c in sent)
 
     @pytest.mark.spec("req-qualys-host-os-3")
-    @pytest.mark.parametrize(
-        ("text", "counter"),
-        [
-            (b"Red Hat Enterprise Linux 9", "hosts_os_version_unread"),
-            (b"Windows Server 2019", "hosts_os_unplaced"),
-        ],
-    )
-    def test_an_operating_system_not_read_in_full_is_counted_not_written(
-        self, tmp_path: Path, text: bytes, counter: str
-    ) -> None:
-        _load(make_archive(tmp_path, pages=[_page(text)]))
+    def test_an_os_with_no_distribution_is_counted_not_written(self, tmp_path: Path) -> None:
+        _load(make_archive(tmp_path, pages=[_page(b"Windows Server 2019")]))
         assert _runs() == []
         assert not get_model_class(shared_host.OS_TYPE).objects.exists()
-        assert _counters()[counter] == 1
+        assert _counters()["hosts_os_unplaced"] == 1
+
+    @pytest.mark.spec("req-qualys-host-os-4")
+    def test_a_distribution_without_its_version_runs_the_version_unknown(self, tmp_path: Path) -> None:
+        """V2: recorded without inventing a version, and visibly not "reports none"."""
+        _load(make_archive(tmp_path, pages=[_page(b"Red Hat Enterprise Linux 9")]))
+        assert _runs() == [("rhel", OPERATING_SYSTEM_VERSION_UNKNOWN)]
+        assert _system(("rhel", "", "")) is None
+        assert _counters()["hosts_os_version_unread"] == 1
 
     @pytest.mark.spec("req-qualys-host-os-1")
     def test_a_held_operating_system_is_linked_and_never_rewritten(self, tmp_path: Path) -> None:

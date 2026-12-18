@@ -11,13 +11,19 @@ distribution below, spelled as that distribution's os-release writes ``VERSION_I
 these are point releases, not rolling distributions, so ``build_id`` is ``""``.
 
 Three outcomes, never a guess: a full key; an ``os_id`` whose version the text does not give in the os-release
-spelling (``Red Hat Enterprise Linux 9`` names no minor, ``openSUSE Tumbleweed`` is rolling); or no ``os_id`` at all
-(Windows, which has no os-release ``ID``, or a text :func:`platform_of` cannot place). Only the first is written.
+spelling (``Red Hat Enterprise Linux 9`` names no minor, ``openSUSE Tumbleweed`` is rolling), keyed with computing_core's
+reserved ``OPERATING_SYSTEM_VERSION_UNKNOWN`` and never with an invented version or ``""``, which says the OS reports
+none (George, Q243 a, Q245 a); or no ``os_id`` at all (Windows, which has no os-release ``ID``, or a text
+:func:`platform_of` cannot place), which has no key.
 """
 
 import re
 from dataclasses import dataclass
 from typing import Any
+
+from tap_plugin.computing_core.operating_system_identity import (
+    OPERATING_SYSTEM_VERSION_UNKNOWN,
+)
 
 from tap_plugin.qualys.parsers.package_table import platform_of
 
@@ -74,8 +80,9 @@ class Reading:
 
     @property
     def key(self) -> tuple[str, str, str] | None:
-        """computing_core's ``(os_id, version_id, build_id)``, or None unless both parts were read."""
-        return (self.os_id, self.version_id, "") if self.os_id and self.version_id else None
+        """computing_core's ``(os_id, version_id, build_id)``, the version unknown where it was not read; None with no
+        ``os_id``."""
+        return (self.os_id, self.version_id or OPERATING_SYSTEM_VERSION_UNKNOWN, "") if self.os_id else None
 
 
 def read(os_name: Any) -> Reading:

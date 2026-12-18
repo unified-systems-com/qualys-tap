@@ -19,7 +19,7 @@ from django.forms.models import model_to_dict
 from tap_grid.grift.importer import grift_import
 from tap_grid.models import Edge
 from tap_grid.services import create_node
-from tap_plugin.qualys import neutral
+from tap_plugin.qualys import neutral, shared_host
 from tap_plugin.qualys.decompose import COMPLETE, WINDOW, Run, decompose, document
 from tap_plugin.qualys.identity import subscription_key
 from tap_plugin.qualys.models import QualysHost
@@ -181,7 +181,8 @@ class TestCarrier:
         assert len(carriers) == 2 and len(findings) == 6  # carriers, found-on and details, one each per finding
         assert {c["anchor"]["key"]["source_key"] for c in carriers} == {neutral.source_key(KEY, "1001", c) for c in ("CVE-1", "CVE-2")}
         assert all((c["direction"], c["read"]) == ("inbound", "complete") for c in carriers)
-        assert document(result, _run())["batches"][0]["edge_cases"] == {"authority": result.authority}
+        sent = [{k: v for k, v in c.items() if k != shared_host.RIDES_WITH} for c in result.authority]
+        assert document(result, _run())["batches"][0]["edge_cases"] == {"authority": sent}
 
 
 class TestReviewRound1:

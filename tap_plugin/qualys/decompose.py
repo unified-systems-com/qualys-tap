@@ -753,6 +753,9 @@ def _reference_claims(key: str, result: Result, returned: set[str]) -> None:
              and not result.identity_drift)
     sent = sorted({(e["edge"]["edge_type"], e["edge"]["from_ref"][1:]) for e in result.edges
                    if e["edge"].get("edge_type") in _HOST_REFERENCES and str(e["edge"].get("from_ref", "")).startswith("h")})
+    if not whole:
+        # The shared host's operating system is read from the same host records, so it is claimed no more surely.
+        result.authority[:] = [{**c, "read": "partial"} if c["edge_type"] == shared_host.RUNS_OS else c for c in result.authority]
     for edge_type, host_id in sent:
         result.authority.append({"edge_type": edge_type, "anchor": {"entity_type": QualysHost.ENTITY_TYPE, "key": {"subscription_key": key, "host_id": host_id}},
                                  "direction": "outbound", "read": "complete" if whole else "partial"})
@@ -1161,6 +1164,9 @@ def _document(run: Run, name: str, description: str, data: dict[str, Any], nodes
               authority: list[dict[str, Any]], retire: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     from tap_grid.grift.upgrade import build_header
 
+    # A placement hint is this module's, never GRIFT's.
+    authority = [{k: v for k, v in c.items() if k != shared_host.RIDES_WITH} for c in authority]
+
     doc: dict[str, Any] = {
         "_reserved": {},
         "batches": [{
@@ -1301,8 +1307,17 @@ def documents(result: Result, run: Run, *, max_keys: int | None = None) -> list[
             names = names_by_type.get(n["entity"]["entity_type"])
             if names is not None:
                 index[(n["entity"]["entity_type"], tuple(n["node"].get(k) for k in names))] = number
+    edge_chunks = {e["entity"]["ref"]: number for number, chunk in enumerate(chunks) for e in chunk["edges"]}
     for claim in result.authority:
         anchor = claim["anchor"]
+        if shared_host.RIDES_WITH in claim:
+            # A claim that names its one edge rides with that edge's batch, whose edges are then its asserted set.
+            at = edge_chunks.get(claim[shared_host.RIDES_WITH])
+            if at is None:
+                seal_claims.append({**claim, "read": "partial"})
+            else:
+                claims[at].append(claim)
+            continue
         at = index.get((anchor["entity_type"], tuple(anchor["key"].get(k) for k in names_by_type[anchor["entity_type"]])))
         if at is None:
             seal_claims.append({**claim, "read": "partial"})

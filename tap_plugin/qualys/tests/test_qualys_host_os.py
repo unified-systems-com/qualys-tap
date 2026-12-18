@@ -9,8 +9,20 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import tap_plugin.compliance_core.models  # noqa: F401 — trigger model registration
-import tap_plugin.computing_core.models  # noqa: F401 — trigger model registration
+import tap_plugin.compliance_core.models  # trigger model registration
+import tap_plugin.computing_core.models  # trigger model registration
+from tap_grid.batch import create_batch
+from tap_grid.caller_context import (
+    CallerContext,
+    get_caller_context,
+    set_caller_context,
+)
+from tap_grid.grift.importer import grift_import
+from tap_grid.models import Edge
+from tap_grid.reconcile import RUN_CONFIG_KEY, _apply_edge_authority, run_config
+from tap_grid.registry import get_model_class
+from tap_grid.services import create_node
+
 import tap_plugin.qualys.models  # noqa: F401 — trigger model registration
 from tap_plugin.qualys import shared_host
 from tap_plugin.qualys.decompose import COMPLETE, Run, decompose, documents
@@ -22,14 +34,6 @@ from tap_plugin.qualys.store import GridStore
 from tap_plugin.qualys.tests.test_qualys_collector import _fixture
 from tap_plugin.qualys.tests.test_qualys_load import _load, make_archive
 from tap_plugin.qualys.tests.test_qualys_reference_claims import _whole_kb
-
-from tap_grid.batch import create_batch
-from tap_grid.caller_context import CallerContext, get_caller_context, set_caller_context
-from tap_grid.grift.importer import grift_import
-from tap_grid.models import Edge
-from tap_grid.reconcile import RUN_CONFIG_KEY, _apply_edge_authority, run_config
-from tap_grid.registry import get_model_class
-from tap_grid.services import create_node
 
 FIXTURE_OS = b"Ubuntu 22.04.4 LTS"
 READ_AT = b"2026-11-20T18:00:00Z"

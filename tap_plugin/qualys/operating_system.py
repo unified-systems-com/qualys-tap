@@ -33,35 +33,35 @@ _REST = r"\b[^\d]*?"
 _VERSIONS: dict[str, tuple[tuple[re.Pattern[str], str], ...]] = {
     "amzn": (
         # Amazon Linux AMI 2018.03: VERSION_ID="2018.03".
-        (re.compile(r"\bamazon linux ami (\d{4}\.\d{2})\b", re.I), r"\1"),
+        (re.compile(r"\bamazon linux ami (\d{4}\.\d{2})\b", re.IGNORECASE), r"\1"),
         # Amazon Linux 2023: VERSION_ID="2023", however the point release is printed after it (2023.6.20241111).
-        (re.compile(r"\bamazon linux (?:release )?(2023)(?!\d)", re.I), r"\1"),
+        (re.compile(r"\bamazon linux (?:release )?(2023)(?!\d)", re.IGNORECASE), r"\1"),
         # Amazon Linux 2: VERSION_ID="2".
-        (re.compile(r"\bamazon linux (?:release )?(2)(?![\d.])", re.I), r"\1"),
+        (re.compile(r"\bamazon linux (?:release )?(2)(?![\d.])", re.IGNORECASE), r"\1"),
     ),
     # Ubuntu: VERSION_ID="22.04", the point release (22.04.4) not part of it.
-    "ubuntu": ((re.compile(r"\bubuntu" + _REST + r"(\d{2}\.\d{2})(?!\d)", re.I), r"\1"),),
+    "ubuntu": ((re.compile(r"\bubuntu" + _REST + r"(\d{2}\.\d{2})(?!\d)", re.IGNORECASE), r"\1"),),
     # Debian: VERSION_ID="12", the point release (12.5) not part of it.
-    "debian": ((re.compile(r"\bdebian" + _REST + r"(\d+)(?!\d)", re.I), r"\1"),),
+    "debian": ((re.compile(r"\bdebian" + _REST + r"(\d+)(?!\d)", re.IGNORECASE), r"\1"),),
     # Fedora: VERSION_ID="40".
-    "fedora": ((re.compile(r"\bfedora" + _REST + r"(\d+)(?!\d)", re.I), r"\1"),),
+    "fedora": ((re.compile(r"\bfedora" + _REST + r"(\d+)(?!\d)", re.IGNORECASE), r"\1"),),
     # CentOS and CentOS Stream: VERSION_ID="7", "9".
-    "centos": ((re.compile(r"\bcentos" + _REST + r"(\d+)(?!\d)", re.I), r"\1"),),
+    "centos": ((re.compile(r"\bcentos" + _REST + r"(\d+)(?!\d)", re.IGNORECASE), r"\1"),),
     # Red Hat Enterprise Linux: VERSION_ID="8.6"; a major alone names no VERSION_ID.
-    "rhel": ((re.compile(r"\b(?:red ?hat|rhel)" + _REST + r"(\d+\.\d+)(?![\d.])", re.I), r"\1"),),
+    "rhel": ((re.compile(r"\b(?:red ?hat|rhel)" + _REST + r"(\d+\.\d+)(?![\d.])", re.IGNORECASE), r"\1"),),
     # Rocky Linux: VERSION_ID="9.3".
-    "rocky": ((re.compile(r"\brocky" + _REST + r"(\d+\.\d+)(?![\d.])", re.I), r"\1"),),
+    "rocky": ((re.compile(r"\brocky" + _REST + r"(\d+\.\d+)(?![\d.])", re.IGNORECASE), r"\1"),),
     # AlmaLinux: VERSION_ID="9.3".
-    "almalinux": ((re.compile(r"\balma ?linux" + _REST + r"(\d+\.\d+)(?![\d.])", re.I), r"\1"),),
+    "almalinux": ((re.compile(r"\balma ?linux" + _REST + r"(\d+\.\d+)(?![\d.])", re.IGNORECASE), r"\1"),),
     # Oracle Linux: VERSION_ID="8.9".
-    "ol": ((re.compile(r"\boracle linux" + _REST + r"(\d+\.\d+)(?![\d.])", re.I), r"\1"),),
+    "ol": ((re.compile(r"\boracle linux" + _REST + r"(\d+\.\d+)(?![\d.])", re.IGNORECASE), r"\1"),),
     # SUSE Linux Enterprise Server: VERSION_ID="15.5", printed 15.5 or 15 SP5; 15 alone is the GA or an unread SP.
     "sles": (
-        (re.compile(r"\b(?:suse linux enterprise|sles)" + _REST + r"(\d+) ?sp(\d+)\b", re.I), r"\1.\2"),
-        (re.compile(r"\b(?:suse linux enterprise|sles)" + _REST + r"(\d+\.\d+)(?![\d.])", re.I), r"\1"),
+        (re.compile(r"\b(?:suse linux enterprise|sles)" + _REST + r"(\d+) ?sp(\d+)\b", re.IGNORECASE), r"\1.\2"),
+        (re.compile(r"\b(?:suse linux enterprise|sles)" + _REST + r"(\d+\.\d+)(?![\d.])", re.IGNORECASE), r"\1"),
     ),
     # openSUSE Leap: VERSION_ID="15.5".
-    "opensuse-leap": ((re.compile(r"\bopensuse leap" + _REST + r"(\d+\.\d+)(?![\d.])", re.I), r"\1"),),
+    "opensuse-leap": ((re.compile(r"\bopensuse leap" + _REST + r"(\d+\.\d+)(?![\d.])", re.IGNORECASE), r"\1"),),
 }
 
 

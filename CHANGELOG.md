@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.22.1](https://github.com/unified-systems-com/qualys-tap/compare/v0.22.0...v0.22.1) (2026-12-18)
+
+
+### Features
+
+* a host whose OS version Qualys does not give runs the version unknown ([68a4d00](https://github.com/unified-systems-com/qualys-tap/commit/68a4d001cde149033c285687a82dff7927832479))
+* a host whose OS version Qualys does not give runs the version unknown ([bc67abd](https://github.com/unified-systems-com/qualys-tap/commit/bc67abdc9a102a7ea7117c835a9dd226623d12a2))
+* the shared host runs the operating system Qualys reports ([#177](https://github.com/unified-systems-com/qualys-tap/issues/177)) ([85c75ad](https://github.com/unified-systems-com/qualys-tap/commit/85c75addbbc861a3263bd3a5a3fafb6bc8e68d8f))
+
+
+### Bug Fixes
+
+* raise the tap floor to v0.8.0 (tap[#1760](https://github.com/unified-systems-com/qualys-tap/issues/1760)) ([b4d48e2](https://github.com/unified-systems-com/qualys-tap/commit/b4d48e291c066ce9c5520e9227c98af88af52364))
+
 ## [0.22.0](https://github.com/unified-systems-com/qualys-tap/compare/v0.21.1...v0.22.0) (2026-12-17)
 
 

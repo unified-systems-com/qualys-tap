@@ -27,7 +27,7 @@ from typing import Any, Protocol
 
 from tap_plugin.computing_core import key_dimensions
 from tap_plugin.computing_core.addresses import host_scoped_kind
-from tap_plugin.qualys import neutral
+from tap_plugin.qualys import neutral, operating_system
 from tap_plugin.qualys.parsers.package_table import _unambiguous, package_version, platform_of
 
 from tap_grid.natural_key import encode_key_part
@@ -40,6 +40,10 @@ EC2_HOST_TYPE = "aws-ec2"
 QUALYS_HOST_TYPE = "qualys-host"
 TRACKS_HOST = "TRACKS_HOST__qualys"
 INSTALLS_PACKAGE = "INSTALLS_PACKAGE__computing_core"
+OS_TYPE = "computing_core__operating_system"
+RUNS_OS = "RUNS_OPERATING_SYSTEM__computing_core"
+#: A claim's batch-placement hint, never sent: the ref of the one edge the claim asserts (decompose reads and drops it).
+RIDES_WITH = "_rides_with"
 INTERFACE_TYPE = "computing_core__network_interface"
 CONTAINS_INTERFACE = "CONTAINS_NETWORK_INTERFACE__computing_core"
 ADDRESS_TYPE = "computing_core__ip_address"
@@ -164,6 +168,39 @@ def retirements(hosts: Iterable[dict[str, Any]], assets: dict[str, dict[str, Any
     return targets
 
 
+def _os_ref(system: tuple[str, str, str]) -> str:
+    return f"os:{'/'.join(system)}"
+
+
+def _systems(readings: dict[tuple[str, str], set[operating_system.Reading | None]], counters: dict[str, int]
+             ) -> dict[tuple[str, str], tuple[str, str, str]]:
+    """Each shared host's operating system key, where every Qualys host that reports an ``OS`` for it reads one and the
+    same full key (a record with no ``OS`` says nothing either way).
+
+    The rest are counted, one per shared host, never written (req-qualys-host-os-3): ``hosts_os_conflicting`` where
+    its Qualys hosts name two operating systems, ``hosts_os_version_unread`` where the distribution was read and its
+    version was not, ``hosts_os_unplaced`` where the text names no os-release distribution (Windows), and
+    ``hosts_os_unreported`` where Qualys gave no ``OS`` at all."""
+    out: dict[tuple[str, str], tuple[str, str, str]] = {}
+    for key, found in readings.items():
+        reported = {r for r in found if r is not None}
+        named = {r.os_id for r in reported if r.os_id}
+        full = {r.key for r in reported if r.key}
+        if not reported:
+            reason = "hosts_os_unreported"
+        elif len(named) > 1 or len(full) > 1:
+            reason = "hosts_os_conflicting"
+        elif full and all(r.key for r in reported):
+            out[key] = full.pop()
+            continue
+        elif named:
+            reason = "hosts_os_version_unread"
+        else:
+            reason = "hosts_os_unplaced"
+        counters[reason] = counters.get(reason, 0) + 1
+    return out
+
+
 def _host_ref(key: tuple[str, str]) -> str:
     return f"ch:{key[0]}:{key[1]}"
 
@@ -280,6 +317,7 @@ def build(hosts: Iterable[dict[str, Any]], assets: dict[str, dict[str, Any]], gr
     # Per shared host: each interface's addresses, and the open ports with the address they are reachable at.
     bound: dict[tuple[str, str], set[tuple[str, str, str]]] = {}
     exposed: dict[tuple[str, str], set[tuple[str, str, str, int]]] = {}
+    systems: dict[tuple[str, str], set[operating_system.Reading | None]] = {}
     undeclared = 0
     unkeyable = 0
     for host_id, (key, host) in run_records(hosts, subscription).items():
@@ -290,6 +328,8 @@ def build(hosts: Iterable[dict[str, Any]], assets: dict[str, dict[str, Any]], gr
         names.setdefault(key, _display_name(key, host))
         host_ids, packages = wanted.setdefault(key, ([], set()))
         host_ids.append(host["host_id"])
+        reported = host.get("os")
+        systems.setdefault(key, set()).add(operating_system.read(reported) if isinstance(reported, str) and reported.strip() else None)
         if not _carries(asset):
             continue  # the host is written; this run read nothing it carries
         if asset.get("software") is not None:
@@ -364,6 +404,14 @@ def build(hosts: Iterable[dict[str, Any]], assets: dict[str, dict[str, Any]], gr
     wanted_interfaces = {(host_scope(key), name) for key, names in interfaces.items() for name in names}
     held_interfaces = grid.held_keys(INTERFACE_TYPE, wanted_interfaces) or set()
     interface_dims = grid.default_dimensions(INTERFACE_TYPE) if wanted_interfaces else {}
+    runs = _systems(systems, counters)
+    held_systems = (grid.held_keys(OS_TYPE, set(runs.values())) or set()) if runs else set()
+    os_dims = grid.default_dimensions(OS_TYPE) if runs else {}
+    for system in sorted(set(runs.values()) - held_systems):
+        # The shared-fact rule: key fields only, created where absent; a held one (an SBOM's, say) is never rewritten.
+        nodes.append({"entity": {"ref": _os_ref(system), "entity_type": OS_TYPE, "name": system[0], "dimensions": os_dims},
+                      "node": dict(zip(("os_id", "version_id", "build_id"), system, strict=True))})
+        counters["operating_systems_created"] = counters.get("operating_systems_created", 0) + 1
     for package in sorted(all_packages - held_packages):
         nodes.append(neutral.package_node(f"p:{'/'.join(package)}", package, package_dims))
         counters["packages_created"] = counters.get("packages_created", 0) + 1
@@ -387,6 +435,21 @@ def build(hosts: Iterable[dict[str, Any]], assets: dict[str, dict[str, Any]], gr
             edges.append({"entity": {"ref": f"e-installs-{key[1]}-{'/'.join(package)}", "entity_type": "edge", "name": INSTALLS_PACKAGE, "dimensions": {}},
                           "edge": {**_host_end(key, minted, "from"), "to_key": neutral.package_ref(package), "edge_type": INSTALLS_PACKAGE, "properties": {}}})
             counters["installs"] = counters.get("installs", 0) + 1
+        system = runs.get(key)
+        if system is not None:
+            to = ({"to_key": {"entity_type": OS_TYPE, "key": dict(zip(("os_id", "version_id", "build_id"), system, strict=True))}}
+                  if system in held_systems else {"to_ref": _os_ref(system)})
+            edges.append({"entity": {"ref": f"e-runs-os-{key[1]}", "entity_type": "edge", "name": RUNS_OS, "dimensions": {}},
+                          "edge": {**_host_end(key, minted, "from"), **to, "edge_type": RUNS_OS, "properties": {}}})
+            # Complete: a host runs one operating system, so the one read this run replaces the one an in-place upgrade
+            # left behind (V3). A claim's scope is every live edge of its type at the anchor, whoever wrote it
+            # (req-grid-reconcile-edge-authority-2), so this also retires an SBOM's edge to another release of the same
+            # host; scoping a claim to its writer is unified-systems-com/tap#907. Made only where a full key was read:
+            # an operating system this run could not name retires nothing.
+            # The host may be held, not written this run, so the claim names the edge it asserts (RIDES_WITH): it travels
+            # in the batch that carries that edge, not in one that carries the anchor.
+            claims.append({"edge_type": RUNS_OS, "anchor": {"entity_type": HOST_TYPE, "key": _key_ref(key)},
+                           "direction": "outbound", "read": "complete", RIDES_WITH: f"e-runs-os-{key[1]}"})
         for name, mac in sorted(interfaces.get(key, {}).items()):
             scope = host_scope(key)
             ref = f"ni:{key[1]}:{name}"

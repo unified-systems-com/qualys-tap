@@ -9,6 +9,7 @@ import tap_plugin.compliance_core.models  # noqa: F401 — trigger model registr
 import tap_plugin.computing_core.models  # noqa: F401 — trigger model registration
 import tap_plugin.qualys.models  # noqa: F401 — trigger model registration
 from tap_plugin.qualys import decompose as decompose_module
+from tap_plugin.qualys import shared_host
 from tap_plugin.qualys.collectors.qualys_collector import QualysCollectorError
 from tap_plugin.qualys.decompose import Run, decompose, documents
 from tap_plugin.qualys.models import QualysDetection, QualysHost, QualysQid, QualysScanRun, QualysSubscription
@@ -110,9 +111,13 @@ class TestTheParts:
         hosts_at = [i for i, d in enumerate(docs) if any(n["entity"]["entity_type"] == QualysHost.ENTITY_TYPE for n in _batch(d)["nodes"])]
         qids_at = [i for i, d in enumerate(docs) if any(n["entity"]["entity_type"] == QualysQid.ENTITY_TYPE for n in _batch(d)["nodes"])]
         assert max(qids_at) < min(hosts_at)
-        # Each authority claim rides with the batch holding its anchor: a finding, a host or a QID.
+        # Each authority claim rides with the batch holding its anchor: a finding, a host or a QID. A shared host's
+        # operating system claim rides with its one edge instead, since the host may be held (req-qualys-host-os-2).
         for batch in map(_batch, docs[1:-1]):
             for claim in batch.get("edge_cases", {}).get("authority", []):
+                if claim["edge_type"] == shared_host.RUNS_OS:
+                    assert any(e["edge"]["edge_type"] == shared_host.RUNS_OS for e in batch["edges"])
+                    continue
                 assert any(n["entity"]["entity_type"] == claim["anchor"]["entity_type"] and all(n["node"].get(k) == v for k, v in claim["anchor"]["key"].items())
                            for n in batch["nodes"])
 

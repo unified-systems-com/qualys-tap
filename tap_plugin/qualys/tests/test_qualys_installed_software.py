@@ -133,9 +133,10 @@ class TestOnTheGrid:
     @pytest.mark.spec("req-qualys-installed-software-3")
     def test_the_installs_claim_is_never_complete_on_a_shared_host(self) -> None:
         _, edges, claims, _ = shared_host.build([{**_BASE, "os": "Ubuntu 22.04"}], _ASSETS, _NoGrid(), KEY)
+        claims = _installs_claims(claims)
         assert [c["read"] for c in claims] == ["partial"] and claims[0]["direction"] == "outbound"
         _, edges, claims, _ = shared_host.build([{**_BASE, "os": "Windows Server 2019"}], _ASSETS, _NoGrid(), KEY)
-        assert claims[0]["read"] == "partial" and not [e for e in edges if e["edge"]["edge_type"] == shared_host.INSTALLS_PACKAGE]
+        assert _installs_claims(claims)[0]["read"] == "partial" and not [e for e in edges if e["edge"]["edge_type"] == shared_host.INSTALLS_PACKAGE]
 
     @pytest.mark.spec("req-qualys-installed-software-1")
     def test_two_qualys_hosts_on_one_instance_are_both_linked_and_both_counted(self) -> None:
@@ -144,7 +145,11 @@ class TestOnTheGrid:
         _, edges, claims, _ = shared_host.build([{**_BASE, "os": "Ubuntu 22.04"}, other], assets, _NoGrid(), KEY)
         assert {e["edge"]["from_ref"] for e in edges if e["edge"]["edge_type"] == shared_host.TRACKS_HOST} == {"h1001", "h1002"}
         assert sorted(e["edge"]["to_key"]["key"]["name"] for e in edges if e["edge"]["edge_type"] == shared_host.INSTALLS_PACKAGE) == ["bash", "curl"]
-        assert len(claims) == 1  # one scope per shared host (req-grid-reconcile-edge-authority-4)
+        assert len(_installs_claims(claims)) == 1  # one scope per shared host (req-grid-reconcile-edge-authority-4)
+
+
+def _installs_claims(claims: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [c for c in claims if c["edge_type"] == shared_host.INSTALLS_PACKAGE]
 
 
 class _NoGrid:

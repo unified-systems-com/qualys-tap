@@ -60,7 +60,12 @@ from tap_plugin.qualys.credential import (
 )
 from tap_plugin.qualys.decompose import Run, decompose, documents
 from tap_plugin.qualys.read_kind import NARROWER
-from tap_plugin.qualys.store import GridStore, hold_subscription, legacy_subscriptions, newest_read_time
+from tap_plugin.qualys.store import (
+    GridStore,
+    hold_subscription,
+    legacy_subscriptions,
+    newest_read_time,
+)
 
 _SITE_RUN_STARTED = "7e3c"
 _SITE_CREDENTIAL_REFUSED = "283e"

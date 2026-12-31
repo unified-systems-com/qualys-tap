@@ -31,17 +31,34 @@ with reason ``identity_drift``.
 from datetime import UTC, datetime
 from typing import Any, ClassVar
 
-from tap_cares.collectors import CeilingExceeded, CollectorBase, CollectorConfig, run_with_ceiling
-from tap_cares.collectors.readiness import CollectorReadinessStatus, CollectorSelfTestResult, check_fail, check_pass
+from tap_cares.collectors import (
+    CeilingExceeded,
+    CollectorBase,
+    CollectorConfig,
+    run_with_ceiling,
+)
+from tap_cares.collectors.readiness import (
+    CollectorReadinessStatus,
+    CollectorSelfTestResult,
+    check_fail,
+    check_pass,
+)
 from tap_cares.instance_identity import InstanceIdMismatchError
 from tap_cares.run_context import CollectionContext
-from tap_cares.run_report import Scope
 from tap_cares.run_record import AccountMismatchError
+from tap_cares.run_report import Scope
 from tap_cares.secrets.models import SecretRef
 from tap_cares.secrets.registry import resolve_secret
 
 from tap_plugin.qualys import live
-from tap_plugin.qualys.client import ReadFailed, ReadOnlyClient, Response, TransportRefused, account_identity, gateway_token_claims
+from tap_plugin.qualys.client import (
+    ReadFailed,
+    ReadOnlyClient,
+    Response,
+    TransportRefused,
+    account_identity,
+    gateway_token_claims,
+)
 from tap_plugin.qualys.credential import (
     KIND,
     Credential,
@@ -49,14 +66,14 @@ from tap_plugin.qualys.credential import (
     SettingsError,
     Subscription,
     credential_from_secret,
-    settings_schema,
-    subscription_from_settings,
     credential_schema,
     settings_1_to_2,
     settings_2_to_3,
     settings_3_to_4,
     settings_4_to_5,
     settings_5_to_6,
+    settings_schema,
+    subscription_from_settings,
 )
 from tap_plugin.qualys.decompose import Run, decompose, documents
 from tap_plugin.qualys.read_kind import NARROWER

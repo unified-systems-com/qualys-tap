@@ -309,8 +309,9 @@ class TestVulnerabilityRecord:
 
     @pytest.mark.spec("req-qualys-neutral-5")
     def test_a_single_cve_qid_scores_its_cve_beside_a_multi_cve_qid(self) -> None:
-        # 6666666 is lower-numbered but names two CVEs, so 11827, naming only CVE-1, gives CVE-1 its score.
-        kb = _kb(_vuln("6666666", "CVE-1", "CVE-2", v3="10.0"), _vuln("11827", "CVE-1", v3="4.0"))
+        # 100 is lower-numbered but names two CVEs, so 200, naming only CVE-1, gives CVE-1 its score. A loop that took
+        # the lowest-numbered QID whatever it names would give CVE-1 10.0.
+        kb = _kb(_vuln("100", "CVE-1", "CVE-2", v3="10.0"), _vuln("200", "CVE-1", v3="4.0"))
         records = {n["node"]["vuln_id"]: n["node"].get("cvss_score") for n in _of(decompose(_run(), _pages(), kb, FakeGrid()), neutral.VULNERABILITY_TYPE)}
         assert records == {"CVE-1": 4.0, "CVE-2": None}
 

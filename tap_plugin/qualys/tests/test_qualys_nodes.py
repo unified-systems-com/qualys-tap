@@ -21,7 +21,9 @@ HOST = "https://qualysapi.qg2.apps.qualys.com"
 SUB = subscription_key("acme-prod")
 
 SUBSCRIPTION = {"instance_name": "acme-prod", "last_reached_api_host": HOST, "subscription_key": SUB}
-RUN = {"subscription_key": SUB, "run_id": "run-1", "source": "api"}
+# Outside a run a run-minted node states its own run id (req-tap-cares-run-id-17).
+RUN_ID = "01a2cda6-092e-7497-8614-07371a3acf38"
+RUN = {"subscription_key": SUB, "tap_run_id": RUN_ID, "source": "api"}
 QHOST = {
     "subscription_key": SUB,
     "host_id": "12345",
@@ -46,7 +48,7 @@ QID = {"subscription_key": SUB, "qid": "38170", "title": "SSL Certificate - Subj
 
 TYPES = {
     "qualys__qualys_subscription": (SUBSCRIPTION, "acme-prod", "run"),
-    "qualys__qualys_scan_run": (RUN, "run run-1", "run"),
+    "qualys__qualys_scan_run": (RUN, f"run {RUN_ID}", "run"),
     "qualys__qualys_host": (QHOST, "10.0.0.5", "observation"),
     "qualys__qualys_detection": (DETECTION, "QID 38170 on host 12345", "finding"),
     "qualys__qualys_qid": (QID, "QID 38170: SSL Certificate - Subject Common Name Does Not Match", "knowledge"),

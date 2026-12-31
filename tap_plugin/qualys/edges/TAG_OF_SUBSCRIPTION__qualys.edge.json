@@ -13,5 +13,6 @@
   },
   "default_dimensions": {
     "qualys.area": "tagging"
-  }
+  },
+  "at_most_one_live_per_source": false
 }

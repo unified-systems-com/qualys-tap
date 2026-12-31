@@ -160,7 +160,7 @@ class TestWithdrawal:
     def test_complete_read_withdraws_a_host_it_did_not_see(self) -> None:
         result = decompose(_run(COMPLETE), _complete_pages(), _kb(), FakeGrid(hosts={"2002": dict(self.STORED)}))
         withdrawn = [h for h in _nodes(result, "qualys__qualys_host") if h["host_id"] == "2002"]
-        assert withdrawn == [{**self.STORED, "state": "withdrawn", "withdrawn_in_run": result.nodes[-1]["node"]["run_id"]}]
+        assert withdrawn == [{**self.STORED, "state": "withdrawn", "withdrawn_in_run": result.nodes[-1]["node"]["tap_run_id"]}]
         assert result.counters["hosts_withdrawn"] == 1
 
     def test_withdrawal_rewrites_every_stored_field(self) -> None:

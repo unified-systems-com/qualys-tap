@@ -5,8 +5,9 @@
     "secret_key": "environment",
     "note": "Development and CI: TAP_GRID_ID and SECRET_KEY come from the environment, and no initializer runs (tap#1731)."
   },
-  "description": "qualys CI record (req-boot-bootstrap-ci-record): the stack this plugin's own tests run in, and the one claim per-plugin CI is allowed to make: that qualys is correct against the dependencies it DECLARES and nothing else. Install set is exactly the depends_on closure, pinned to released tags: computing_core (packages), compliance_core (the neutral finding and vulnerability record) and aws_core, which qualys declares optional (the EC2 instance it links to; req-qualys-ec2-link) and which validate_plugin --strict requires the record to install. The consumer flips the self entry to editable so the CHECKOUT under test runs, not the pinned revision. Population is empty: no step seeds data. DELIBERATELY EXCLUDED: every other plugin, all credentials, all required_secrets, and any population step that reaches the network (req-boot-bootstrap-ci-record-5).",
+  "description": "qualys CI record (req-boot-bootstrap-ci-record): the stack this plugin's own tests run in, and the one claim per-plugin CI is allowed to make: that qualys is correct against the dependencies it DECLARES and nothing else. Install set is exactly the depends_on closure, pinned to released tags, each its release on tap 0.10 (computing_core v0.18.0, compliance_core v0.10.0, aws_core v0.12.1; tap#1760), fetched because install.offline is false: computing_core (packages), compliance_core (the neutral finding and vulnerability record) and aws_core, which qualys declares optional (the EC2 instance it links to; req-qualys-ec2-link) and which validate_plugin --strict requires the record to install. The consumer flips the self entry to editable so the CHECKOUT under test runs, not the pinned revision. Population is empty: no step seeds data. DELIBERATELY EXCLUDED: every other plugin, all credentials, all required_secrets, and any population step that reaches the network (req-boot-bootstrap-ci-record-5).",
   "install": {
+    "offline": false,
     "plugins": [
       {
         "slug": "computing_core",
@@ -14,8 +15,8 @@
         "source": {
           "type": "git",
           "url": "https://github.com/unified-systems-com/computing-core-tap",
-          "rev": "v0.16.4",
-          "commit": "868c90eac8454e69ef581cc2bd13a591c95d99a6"
+          "rev": "v0.18.0",
+          "commit": "66f81fe532b991ac6ebaa2c79b1322156a923574"
         }
       },
       {
@@ -24,8 +25,8 @@
         "source": {
           "type": "git",
           "url": "https://github.com/unified-systems-com/compliance-core-tap",
-          "rev": "v0.9.7",
-          "commit": "c394909c4e50d0aac001ec5a9532df40693393a3"
+          "rev": "v0.10.0",
+          "commit": "813b70b7e689451ef3a92f52ee070884f4254a35"
         }
       },
       {
@@ -34,8 +35,8 @@
         "source": {
           "type": "git",
           "url": "https://github.com/unified-systems-com/aws-core-tap",
-          "rev": "v0.11.0",
-          "commit": "c374128b46df90f11164ade3fc96fdf7edc15db0"
+          "rev": "v0.12.1",
+          "commit": "0be6469794a1465c59404e71a2c816367b74d14d"
         }
       },
       {

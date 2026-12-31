@@ -60,7 +60,7 @@ from tap_plugin.qualys.credential import (
 )
 from tap_plugin.qualys.decompose import Run, decompose, documents
 from tap_plugin.qualys.read_kind import NARROWER
-from tap_plugin.qualys.store import GridStore, hold_subscription, legacy_subscriptions, newest_read_time, reconcile_armed
+from tap_plugin.qualys.store import GridStore, hold_subscription, legacy_subscriptions, newest_read_time
 
 _SITE_RUN_STARTED = "7e3c"
 _SITE_CREDENTIAL_REFUSED = "283e"
@@ -142,9 +142,6 @@ def _not_whole(got: Any, result: Any) -> str:
 class QualysCollector(CollectorBase):
     """Read host detections and their knowledge-base records from one configured Qualys subscription."""
 
-    # No reconcile verdicts yet: withdrawal is a host state the read itself decides (req-qualys-states-5).
-    RECONCILE_BUDGET_DEFAULT: ClassVar[int] = 0
-
     # The run configuration (req-qualys-run-configuration, req-tap-cares-runconfig-schema-1).
     CONFIG_SCHEMA: ClassVar[dict[str, Any]] = settings_schema()
     # Version 2 added the scope filters (req-qualys-scope-filters), version 3 the AWS network owner (req-qualys-aws-4),
@@ -180,8 +177,8 @@ class QualysCollector(CollectorBase):
         """The run's completeness statement for the detection listing (req-qualys-reconcile, ruled Q59).
 
         Core applies the run's edge-authority claims, such as a finding's changed carriers, only in the reconcile
-        phase, which runs only after a completeness statement, and only under the Collector's reconcile authority
-        (``manage.py arm_reconcile``). The surface names no containment edge (``edge_type`` null), and no qualys type
+        phase, which runs only after a completeness statement, and only under the run's reconcile authority: the
+        Collector's switch (``manage.py arm_reconcile``) and its run configuration's ``reconcile_authority``, both on. The surface names no containment edge (``edge_type`` null), and no qualys type
         declares ``CONTAINMENT_EDGES``, so core derives no retirement candidate from it: host withdrawal stays
         qualys's own (req-qualys-states-5). Every value is the run's own verdict.
         """
@@ -213,18 +210,21 @@ class QualysCollector(CollectorBase):
         """Say so when this run's complete claims will be held unapplied: reconcile authority is off (qualys-tap#151).
 
         A complete claim is how a finding's changed carrier or host, a host's changed shared host or instance, and a
-        QID's changed CVEs retire the edge they superseded. Core applies one only on a Collector an operator armed
-        with ``manage.py arm_reconcile``; arming stays a manual operator act (George, Q47a).
+        QID's changed CVEs retire the edge they superseded. Core applies one only when the run has reconcile
+        authority: the Collector an operator armed with ``manage.py arm_reconcile`` (a manual operator act; George,
+        Q47a) and, from tap 0.10, the run configuration's ``reconcile_authority``, both on. The run's context states
+        the effective value, the one core's reconcile reads, so it is read from there and never from a node.
         """
         complete = sum(1 for c in claims if c.get("read") == "complete")
-        if not complete or reconcile_armed(self.config.collector_entity_id):
+        if not complete or ctx.reconcile_authority:
             return
         ctx.report.warn(
             _SITE_RECONCILE_OFF,
             "RECONCILE_AUTHORITY_OFF",
-            f"{qualified}: {complete} complete edge-authority claim(s) will be held unapplied, because reconcile authority is off "
-            "on this collector, so edges a later read superseded stay. An operator arms it: "
-            "manage.py arm_reconcile <collector_registry> --on --as <operator>.",
+            f"{qualified}: {complete} complete edge-authority claim(s) will be held unapplied, because this run has no reconcile "
+            "authority, so edges a later read superseded stay. It needs both switches on: an operator arms the collector "
+            "(manage.py arm_reconcile <collector_registry> --on --as <operator>), and the run configuration states "
+            "reconcile_authority true.",
             message_data={"credential": qualified, "complete_claims": complete, "collector": str(self.config.collector_entity_id)},
         )
 
@@ -340,6 +340,9 @@ class QualysCollector(CollectorBase):
         if got.tags is not None and not got.tags.complete:
             ctx.report.warn(_SITE_TAGS_INCOMPLETE, "TAGS_INCOMPLETE", f"{credential.qualified}: the tag list did not reach its end; the tags read are written and none is withdrawn.", message_data={"credential": credential.qualified})
         run = Run(
+            # The collection job's id is the run's id, the value core stamps as the scan run's tap_run_id
+            # (req-tap-cares-run-id-11). The same id marks what this run withdraws.
+            run_id=str(self.config.collection_job_entity_id),
             api_host=credential.api_host,
             instance_name=subscription.instance_name,
             gateway_host=credential.gateway_host,

@@ -148,7 +148,7 @@ def retirements(hosts: Iterable[dict[str, Any]], assets: dict[str, dict[str, Any
     Only a run that rebuilds what the old host carried retires it: one that read this host's software or interfaces,
     which it writes onto the new host. Any other run leaves the old host as it is, whatever its configuration: the old
     host may hold inventory from an earlier host-assets run, or from another configuration of the same instance, and
-    nothing would rewrite it (PR #139 review, Grok and atc2). A configuration that never reads host assets therefore
+    nothing would rewrite it (req-qualys-found-on-5). A configuration that never reads host assets therefore
     keeps the old host beside the new one until a run that does moves it; its findings are found on the new host.
     """
     replaced = set()

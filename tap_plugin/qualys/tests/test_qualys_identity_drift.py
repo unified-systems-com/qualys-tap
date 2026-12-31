@@ -91,6 +91,28 @@ class TestAnAddressChangeResolvesNothingByAbsence:
         assert _sub(moved)["last_reached_api_host"] == OTHER and _sub(moved)["last_reached_gateway_host"] == GATEWAY
 
 
+@pytest.mark.spec("req-qualys-identity-drift-2")
+def test_a_moved_host_withdraws_nothing_by_absence_even_where_absence_retires() -> None:
+    # qualys-tap#160: with absence_retires on, an open detection on a host the read did not return is withdrawn by a
+    # read from the recorded host, and left alone by the same read from another one, which is no longer complete.
+    def grid() -> FakeGrid:
+        held = _grid()
+        held.open_detection_rows = [{"subscription_key": KEY, "host_id": "2002", "qid": "38170", "unique_vuln_id": "9001",
+                                     "state": "current", "severity": 3}]
+        return held
+
+    moved = decompose(_live(OTHER, absence_retires=True), _complete_pages(), _kb(), grid())
+    assert moved.identity_drift and moved.read_kind == NARROWER
+    assert not {"detections_withdrawn_absent", "detections_withdrawn_host_absent"} & set(moved.counters)
+    assert not [d for d in _nodes(moved, "qualys__qualys_detection") if d.get("state") == "withdrawn"]
+
+    same = decompose(_live(HOST, absence_retires=True), _complete_pages(), _kb(), grid())
+    assert not same.identity_drift and same.read_kind == COMPLETE
+    assert same.counters["detections_withdrawn_host_absent"] == 1
+    (gone,) = [d for d in _nodes(same, "qualys__qualys_detection") if d.get("state") == "withdrawn"]
+    assert (gone["host_id"], gone["withdrawal_reason"]) == ("2002", "host absent from a complete read")
+
+
 @pytest.mark.spec("req-qualys-identity-drift-3")
 class TestWhatIsNotDrift:
     def test_the_same_hosts_withdraw_as_before(self) -> None:

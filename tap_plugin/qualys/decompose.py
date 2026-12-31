@@ -183,7 +183,10 @@ class Run:
     knowledgebase_complete: bool = True
     archive_sha256: str | None = None
     export_created_at: str | None = None
-    run_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    #: The run's id, written as the scan run's ``tap_run_id`` and as ``withdrawn_in_run`` on what the run withdraws.
+    #: A live collection passes its collection job's id, which is the id core stamps on a run-minted node. A file
+    #: load runs outside any TAP run and keeps this minted one (req-tap-cares-run-id-17). A dashed UUID either way.
+    run_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     # A live run's own facts (req-qualys-probe, req-qualys-detection-read); a file run leaves them unset.
     #: The gateway host the envelope names, canonical; None for a file run, which names none.
     gateway_host: str | None = None
@@ -1122,7 +1125,7 @@ def decompose(run: Run, pages: list[DetectionPage], kb_pages: list[KnowledgeBase
     # The run itself, last, so its counters are complete.
     run_fields = {
         "subscription_key": key,
-        "run_id": run.run_id,
+        "tap_run_id": run.run_id,
         "source": run.source,
         "started_at": run.started_at.isoformat(),
         "finished_at": None,

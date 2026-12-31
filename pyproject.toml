@@ -25,8 +25,8 @@ dynamic = ["version"]
 # computing_core keyed hosts differently (#103, #105, #108), and the shared host needs all three. defusedxml is not in tap's lock, so it is pinned
 # exactly, as the fleet's Renovate rule pins every other third-party runtime dependency.
 dependencies = [
-    "computing-core-tap>=0.16.4",
-    "compliance-core-tap>=0.9.7",
+    "computing-core-tap>=0.18.0,<0.19",
+    "compliance-core-tap>=0.10.0",
     "requests>=2.34.2,<3",
     "defusedxml==0.7.1",
 ]

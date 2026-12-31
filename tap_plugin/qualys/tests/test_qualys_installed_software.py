@@ -237,6 +237,79 @@ class TestHeldKeys:
         assert GridStore().held_packages({debian, ubuntu}) == {debian}
 
 
+def _aws_names_from_computing_core(tree, aws) -> list[tuple[int, str]]:
+    """Every AWS-named thing a module takes from computing_core: imported by name, or read off it by attribute.
+
+    A name is bound to computing_core by `from tap_plugin.computing_core[.x] import y`, by `from tap_plugin import
+    computing_core [as x]`, or by `import tap_plugin.computing_core[.x] [as y]`. An attribute chain is followed to its
+    root name, so `cc.key_dimensions.AWS_EC2` is seen as well as `key_dimensions.AWS_EC2`.
+    """
+    import ast
+
+    hits: list[tuple[int, str]] = []
+    bound: set[str] = set()  # local names bound to computing_core or something inside it
+    dotted: set[str] = set()  # `import tap_plugin.computing_core.x`, read as the dotted chain itself
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("tap_plugin.computing_core"):
+            for alias in node.names:
+                if aws.search(alias.name):
+                    hits.append((node.lineno, f"imports {alias.name}"))
+                bound.add(alias.asname or alias.name)
+        elif isinstance(node, ast.ImportFrom) and node.module == "tap_plugin":
+            bound.update(a.asname or a.name for a in node.names if a.name == "computing_core")
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.startswith("tap_plugin.computing_core"):
+                    if aws.search(alias.name):
+                        hits.append((node.lineno, f"imports {alias.name}"))
+                    if alias.asname:
+                        bound.add(alias.asname)
+                    else:
+                        dotted.add(alias.name)
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Attribute) or not aws.search(node.attr):
+            continue
+        chain = [node.attr]
+        root = node.value
+        while isinstance(root, ast.Attribute):
+            chain.append(root.attr)
+            root = root.value
+        if not isinstance(root, ast.Name):
+            continue
+        path = ".".join([root.id, *reversed(chain)])
+        if root.id in bound or any(path.startswith(d + ".") for d in dotted):
+            hits.append((node.lineno, f"uses {path}"))
+    return hits
+
+
+@pytest.mark.spec("req-qualys-installed-software-8")
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from tap_plugin.computing_core.key_dimensions import AWS_EC2",
+        "from tap_plugin.computing_core import key_dimensions\nx = key_dimensions.AWS_EC2",
+        "from tap_plugin import computing_core as cc\nx = cc.key_dimensions.AWS_EC2",
+        "from tap_plugin import computing_core\nx = computing_core.key_dimensions.AWS_EC2",
+        "import tap_plugin.computing_core.key_dimensions as kd\nx = kd.AWS_EC2",
+        "import tap_plugin.computing_core.key_dimensions\nx = tap_plugin.computing_core.key_dimensions.AWS_EC2",
+    ],
+)
+def test_the_aws_name_guard_sees_every_import_form(source: str) -> None:
+    import ast
+    import re
+
+    assert _aws_names_from_computing_core(ast.parse(source), re.compile(r"aws|ec2", re.IGNORECASE))
+
+
+@pytest.mark.spec("req-qualys-installed-software-8")
+def test_the_aws_name_guard_passes_a_neutral_use() -> None:
+    import ast
+    import re
+
+    source = "from tap_plugin import computing_core as cc\nx = cc.key_dimensions.HOST_TYPE\naws = other.AWS_EC2"
+    assert _aws_names_from_computing_core(ast.parse(source), re.compile(r"aws|ec2", re.IGNORECASE)) == []
+
+
 @pytest.mark.spec("req-qualys-installed-software-8")
 def test_qualys_takes_no_aws_name_from_computing_core() -> None:
     """computing_core stays AWS-agnostic (George, atc2 Q25): qualys spells the EC2 host type itself."""
@@ -249,17 +322,6 @@ def test_qualys_takes_no_aws_name_from_computing_core() -> None:
     hits = []
     for path in sorted(root.rglob("*.py")):
         tree = ast.parse(path.read_text(), str(path))
-        aliases = set()  # local names bound to a computing_core module
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("tap_plugin.computing_core"):
-                for alias in node.names:
-                    if aws.search(alias.name):
-                        hits.append(f"{path.name}:{node.lineno} imports {alias.name}")
-                    aliases.add(alias.asname or alias.name)
-            elif isinstance(node, ast.Import):
-                aliases.update(a.asname or a.name for a in node.names if a.name.startswith("tap_plugin.computing_core"))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in aliases and aws.search(node.attr):
-                hits.append(f"{path.name}:{node.lineno} uses {node.value.id}.{node.attr}")
+        hits.extend(f"{path.name}:{line} {what}" for line, what in _aws_names_from_computing_core(tree, aws))
     assert hits == [], hits
     assert shared_host.EC2_HOST_TYPE == "aws-ec2"

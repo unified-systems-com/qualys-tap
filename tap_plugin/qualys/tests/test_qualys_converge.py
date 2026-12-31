@@ -74,7 +74,7 @@ def _load(read: Read, hour: int) -> None:
     run = Run(api_host=HOST, instance_name="acme", source="file", read_kind=read.kind, started_at=at, read_at=at, applied_filter={},
               absence_retires=read.absence, ignored_leaves_open_set=read.ignored)
     lifecycle = create_batch(source="t:run", name="run", description="a qualys run",
-                             metadata={RUN_CONFIG_KEY: run_config(authority=True, budget=None, collector="qualys")})
+                             metadata={RUN_CONFIG_KEY: run_config(authority_off="none", budget=0, collector="qualys")})
     prior = get_caller_context()
     set_caller_context(CallerContext(user=prior.user if prior else None, batch_id=str(lifecycle.entity_id)))
     try:

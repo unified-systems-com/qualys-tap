@@ -1,5 +1,5 @@
 manifest_version = "0"
-plugin_version = "0.22.1" # x-release-please-version
+plugin_version = "0.23.0" # x-release-please-version
 # 0.8.0: the fleet floor (unified-systems-com/tap#1760), and computing_core 0.16.3+ requires it; CI runs on it.
 requires_tap = ">=0.10.0-rc.2"  # tap 0.10 is a breaking release: it boots fresh grids only, and it requires install.offline in boot records and at_most_one_live_per_source on edge types (unified-systems-com/tap#1760)
 slug = "qualys"
@@ -54,4 +54,4 @@ pages = "grift/pages.grift.json"
 [[boot.records]]
 name = "ci"
 description = "RESERVED NAME (req-boot-bootstrap-ci-record): the stack this plugin's own tests run in - depends_on closure + self, credential-free; the install fetches the pinned sources and nothing seeded or tested reaches the network. The consumer flips self to editable."
-sha256 = "2ac4b7006851bf1575788a03e62a0ca689b6c450832c4eb4ab686251002aff4f"
+sha256 = "bcb2b0024bc7888e3318bad49cf0f94b667a059bdbeebb20805ed42f573d338d"

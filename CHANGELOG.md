@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.23.0](https://github.com/unified-systems-com/qualys-tap/compare/v0.22.1...v0.23.0) (2027-01-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* needs tap 0.10.0-rc.1 or later and a fresh grid.
+
+### Bug Fixes
+
+* pin and floor at tap 0.10.0-rc.2 ([e820fbb](https://github.com/unified-systems-com/qualys-tap/commit/e820fbbce2e51b2ef9d0b30457e5a964e2735db7))
+* run on tap 0.10 ([9a7e72d](https://github.com/unified-systems-com/qualys-tap/commit/9a7e72dc5ba93995edb329c1c5d7726f8419fef8))
+
 ## [0.22.1](https://github.com/unified-systems-com/qualys-tap/compare/v0.22.0...v0.22.1) (2026-12-18)
 
 

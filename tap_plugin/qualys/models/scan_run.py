@@ -4,6 +4,7 @@ from typing import Any, ClassVar
 
 from django.db import models
 
+from tap_cares.runs import RunMinted
 from tap_grid.event_time import NO_EVENT_TIME, NoEventTime
 from tap_grid.models import BaseModel
 
@@ -41,7 +42,7 @@ _WARNINGS = {
 }
 
 
-class QualysScanRun(BaseModel):
+class QualysScanRun(RunMinted, BaseModel):
     """One collection of one subscription: where it read from, what it asked for and what it did not read.
 
     A detection is judged against the run that last read it, so the run records its source (the API or an
@@ -60,7 +61,11 @@ class QualysScanRun(BaseModel):
     )
     ENTITY_ICON: ClassVar[str] = "qualys-scan-run"
     DEFAULT_DIMENSIONS: ClassVar[dict[str, str]] = {"qualys.area": "run"}
-    NATURAL_KEY: ClassVar[tuple[str, ...]] = ("subscription_key", "run_id")
+    # Run-minted (tap 0.10, req-tap-cares-run-id): `tap_run_id` is core's field, from the `RunMinted` mixin. A live
+    # collection omits nothing and invents nothing: it sends its collection job's id, which is the run's id and the
+    # value core stamps, and core refuses any other. A file load runs outside any TAP run, so it mints the id and
+    # states it; outside a run the stamp is asserted provenance (req-tap-cares-run-id-17; George, Q254a).
+    NATURAL_KEY: ClassVar[tuple[str, ...]] = ("subscription_key", "tap_run_id")
     # Event time (req-grid-entity-event-time): none. A run is a collection, and its times are the
     # collector's own clock: collection time, which is never declared (rule 13) and has its own place
     # (req-grid-entity-collection-time).
@@ -78,7 +83,6 @@ class QualysScanRun(BaseModel):
 
     FIELD_CRUD_SCHEMA: ClassVar[dict[str, Any]] = {
         "subscription_key": {"type": "string", "minLength": 1},
-        "run_id": {"type": "string", "minLength": 1},
         "source": {"enum": ["api", "file"]},
         "started_at": _STR_OR_NULL,
         "finished_at": _STR_OR_NULL,
@@ -98,10 +102,9 @@ class QualysScanRun(BaseModel):
     FIELD_VALIDATION_SCHEMA: ClassVar[dict[str, Any]] = {
         name: {"validation": "jsonschema", "schema": schema} for name, schema in FIELD_CRUD_SCHEMA.items()
     }
-    CREATE_REQUIRED: ClassVar[list[str]] = ["subscription_key", "run_id", "source"]
+    CREATE_REQUIRED: ClassVar[list[str]] = ["subscription_key", "source"]
 
     subscription_key = models.CharField(max_length=512, db_index=True, help_text="The subscription this run read.")
-    run_id = models.CharField(max_length=64, help_text="Identity within the subscription: an id the collector mints once per run.")
     source = models.CharField(max_length=8, help_text="Where the data came from: api (a live read) or file (an export archive).")
     started_at = models.DateTimeField(null=True, blank=True, default=None, help_text="When the run began; null when unobserved.")
     finished_at = models.DateTimeField(null=True, blank=True, default=None, help_text="When the run ended; null while unfinished.")
@@ -153,7 +156,7 @@ class QualysScanRun(BaseModel):
         db_table = "qualys_scan_run"
 
     def get_name(self) -> str:
-        return f"run {self.run_id}" if self.run_id else ""
+        return f"run {self.tap_run_id}" if self.tap_run_id else ""
 
     def __str__(self) -> str:
         return self.get_name()

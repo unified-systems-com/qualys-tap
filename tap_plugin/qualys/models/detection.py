@@ -152,7 +152,7 @@ class QualysDetection(BaseModel):
         "set without a fix, which only an opted-in run configuration does (req-qualys-states-10, -11).",
     )
     withdrawn_in_run = models.CharField(
-        max_length=64, null=True, blank=True, default=None, help_text="The run_id that withdrew the detection; null unless withdrawn."
+        max_length=64, null=True, blank=True, default=None, help_text="The tap_run_id of the scan run that withdrew the detection; null unless withdrawn."
     )
     withdrawal_reason = models.CharField(
         max_length=64, null=True, blank=True, default=None, help_text="Why it was withdrawn, one of WITHDRAWAL_REASONS; null unless withdrawn."

@@ -84,7 +84,7 @@ class QualysTag(BaseModel):
         max_length=16, null=True, blank=True, default=None, help_text="current, or withdrawn once a complete tag list no longer contains it (req-qualys-tags-4)."
     )
     withdrawn_in_run = models.CharField(
-        max_length=64, null=True, blank=True, default=None, help_text="The run_id whose complete list no longer had the tag; null while current."
+        max_length=64, null=True, blank=True, default=None, help_text="The tap_run_id of the scan run whose complete list no longer had the tag; null while current."
     )
 
     class Meta(BaseModel.Meta):

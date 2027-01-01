@@ -19,7 +19,7 @@ from tap_plugin.qualys.collectors import qualys_collector
 from tap_plugin.qualys.decompose import COMPLETE, WINDOW, Run, decompose, documents
 from tap_plugin.qualys.models import QualysHost, QualysQid
 from tap_plugin.qualys.parse import parse_detection_page
-from tap_plugin.qualys.store import GridStore, reconcile_armed
+from tap_plugin.qualys.store import GridStore
 from tap_plugin.qualys.tests.test_qualys_decompose import FakeGrid
 from tap_plugin.qualys.tests.test_qualys_neutral import _body, _kb, _pages, _run, _vuln
 
@@ -50,7 +50,7 @@ def _two_runs(first: tuple[bytes, list[Any]], second: tuple[bytes, list[Any]]) -
         run = Run(api_host="https://qualysapi.qg2.apps.qualys.com", instance_name="acme", source="file", read_kind=COMPLETE,
                   started_at=at, read_at=at, applied_filter={})
         lifecycle = create_batch(source="t:run", name="run", description="a qualys run",
-                                 metadata={RUN_CONFIG_KEY: run_config(authority=False, budget=None, collector="qualys")})
+                                 metadata={RUN_CONFIG_KEY: run_config(authority_off="configuration", budget=0, collector="qualys")})
         prior = get_caller_context()
         set_caller_context(CallerContext(user=prior.user if prior else None, batch_id=str(lifecycle.entity_id)))
         try:
@@ -140,9 +140,6 @@ class TestTwoRuns:
 
 @pytest.mark.django_db
 class TestUnarmed:
-    def test_an_unknown_collector_is_not_armed(self) -> None:
-        assert reconcile_armed("00000000-0000-4000-8000-000000000000") is False
-
     def test_complete_claims_on_an_unarmed_collector_warn(self, monkeypatch: pytest.MonkeyPatch) -> None:
         warned = self._warnings(monkeypatch, armed=False, claims=[{"read": "complete"}, {"read": "partial"}])
         assert [w["message_code"] for w in warned] == ["RECONCILE_AUTHORITY_OFF"]
@@ -160,6 +157,7 @@ class TestUnarmed:
         config = runconfig.config()
         collector = qualys_collector.QualysCollector(config)
         ctx = CollectionContext(config, collector_class=qualys_collector.QualysCollector, registry_key="qualys", run=None)
-        monkeypatch.setattr(qualys_collector, "reconcile_armed", lambda _: armed)
+        # The run's effective authority, as core states it on the context (both switches on); read-only there.
+        monkeypatch.setattr(CollectionContext, "reconcile_authority", property(lambda _self: armed))
         collector._warn_if_unarmed(ctx, "qualys:acme", claims)
         return ctx.report.entries("warn")

@@ -165,7 +165,7 @@ def test_a_host_another_writer_holds_keeps_its_dimensions(monkeypatch: pytest.Mo
 
 @pytest.mark.spec("req-qualys-found-on-4")
 class TestTheClaim:
-    """Each finding claims where it was found, so a host that changed leaves no stale edge (PR #139 review, Codex)."""
+    """Each finding claims where it was found, so a host that changed leaves no stale edge (req-qualys-found-on-4)."""
 
     @staticmethod
     def _whole_kb() -> list:
@@ -214,7 +214,7 @@ class TestTheClaim:
                       started_at=at, read_at=at, applied_filter={})
             pages = [parse_detection_page(_body().replace(INSTANCE.encode(), instance.encode()))]
             lifecycle = create_batch(source="t:run", name="run", description="a qualys run",
-                                     metadata={RUN_CONFIG_KEY: run_config(authority=False, budget=None, collector="qualys")})
+                                     metadata={RUN_CONFIG_KEY: run_config(authority_off="configuration", budget=0, collector="qualys")})
             prior = get_caller_context()
             set_caller_context(CallerContext(user=prior.user if prior else None, batch_id=str(lifecycle.entity_id)))
             try:
@@ -269,7 +269,7 @@ class TestTheClaim:
 
 @pytest.mark.spec("req-qualys-found-on-5")
 class TestRetirementWaitsForTheRebuild:
-    """A qualys-host is retired only by a run that rewrites what it carried (PR #139 review, Grok)."""
+    """A qualys-host is retired only by a run that rewrites what it carried (req-qualys-found-on-5)."""
 
     HOSTS = [{"host_id": "1001", "cloud_provider": "AWS", "cloud_service": "EC2", "cloud_resource_id": INSTANCE, "os": "Ubuntu 22.04"}]
 
@@ -291,7 +291,7 @@ class TestRetirementWaitsForTheRebuild:
 def test_an_inventoried_qualys_host_survives_a_detections_only_run(monkeypatch: pytest.MonkeyPatch) -> None:
     # Run one (host assets on) keys host 1001 as a qualys-host with its installs; run two (another configuration of the
     # instance, detections only) sees its instance id. The qualys-host keeps its installs; the new aws-ec2 host is
-    # written key-only, and the findings are found on it (PR #139 review, atc2).
+    # written key-only, and the findings are found on it (req-qualys-found-on-5).
     from tap_plugin.computing_core import key_dimensions
     from tap_plugin.qualys.tests import runconfig
     from tap_plugin.qualys.tests.test_qualys_collector import HOST, PASSWORD, _collector

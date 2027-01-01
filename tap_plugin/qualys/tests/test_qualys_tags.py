@@ -256,7 +256,7 @@ class TestTagsOnTheGrid:
         without_205 = _fixture("tags-synthetic-2.xml").replace(b"<id>205</id>", b"<id>206</id>")
         _collector(monkeypatch, Router(tags2=(200, without_205, {}))).run()
         gone = QualysTag.objects.get(subscription_key=KEY, tag_id="205")
-        assert gone.state == "withdrawn" and gone.withdrawn_in_run == _run_row().run_id and gone.name == "critical_3"
+        assert gone.state == "withdrawn" and gone.withdrawn_in_run == str(_run_row().tap_run_id) and gone.name == "critical_3"
         _collector(monkeypatch, Router(tags2=(500, b"", {}))).run()
         assert QualysTag.objects.get(subscription_key=KEY, tag_id="206").state == "current"
         run = _run_row()

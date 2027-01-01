@@ -122,7 +122,7 @@ def _two_runs(first: bytes, second: bytes) -> None:
             source="t:run",
             name="run",
             description="a qualys run",
-            metadata={RUN_CONFIG_KEY: run_config(authority=False, budget=None, collector="qualys")},
+            metadata={RUN_CONFIG_KEY: run_config(authority_off="configuration", budget=0, collector="qualys")},
         )
         prior = get_caller_context()
         set_caller_context(CallerContext(user=prior.user if prior else None, batch_id=str(lifecycle.entity_id)))

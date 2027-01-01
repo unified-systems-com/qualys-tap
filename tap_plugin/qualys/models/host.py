@@ -151,7 +151,7 @@ class QualysHost(BaseModel):
         help_text="current, or withdrawn once a complete read of the standing scope no longer reports it (req-qualys-states-5).",
     )
     withdrawn_in_run = models.CharField(
-        max_length=64, null=True, blank=True, default=None, help_text="The run_id that saw the host gone; null while current."
+        max_length=64, null=True, blank=True, default=None, help_text="The tap_run_id of the scan run that saw the host gone; null while current."
     )
 
     class Meta(BaseModel.Meta):

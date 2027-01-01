@@ -71,7 +71,7 @@ Declaring `168`, `false` and `false` changes nothing about what a run does.
 - **What it needs.** compliance_core 0.9.7 or later, for the `withdrawn` finding status, its `withdrawal_reason` and its `withdrawn_at`. See `pyproject.toml` and the `ci` record.
 - **Consumers.** A withdrawn finding is not remediated. Check that every reader of the finding (VDR, RegScale) understands `withdrawn` before setting either option to `true`.
 - **Migration.** `0003_withdrawal` adds `withdrawn_in_run` and `withdrawal_reason` to the detection and `complete_read_due` to the subscription. It is additive.
-- **Reconcile.** Edge-authority claims retire superseded reference edges only on a Collector an operator armed (`manage.py arm_reconcile`). A run with complete claims on an unarmed Collector warns `RECONCILE_AUTHORITY_OFF`.
+- **Reconcile.** Edge-authority claims retire superseded reference edges only when the run has reconcile authority: the Collector an operator armed (`manage.py arm_reconcile`) and the run configuration's `reconcile_authority`, both on. A run with complete claims and no authority warns `RECONCILE_AUTHORITY_OFF`.
 
 ## Upgrading to v0.19.1
 

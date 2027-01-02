@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.23.1](https://github.com/unified-systems-com/qualys-tap/compare/v0.23.0...v0.23.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* require tap 0.10.0 ([126a7fc](https://github.com/unified-systems-com/qualys-tap/commit/126a7fce8546e975e33214b0afccaeccad9f5425))
+* require tap 0.10.0 ([68194b3](https://github.com/unified-systems-com/qualys-tap/commit/68194b37352dccbf51489a15828ba687309e4277))
+
 ## [0.23.0](https://github.com/unified-systems-com/qualys-tap/compare/v0.22.1...v0.23.0) (2027-01-01)
 
 

@@ -1,5 +1,5 @@
 manifest_version = "0"
-plugin_version = "0.23.0" # x-release-please-version
+plugin_version = "0.23.1" # x-release-please-version
 # 0.8.0: the fleet floor (unified-systems-com/tap#1760), and computing_core 0.16.3+ requires it; CI runs on it.
 requires_tap = ">=0.10.0"  # tap 0.10 is a breaking release: it boots fresh grids only, and it requires install.offline in boot records and at_most_one_live_per_source on edge types (unified-systems-com/tap#1760)
 slug = "qualys"
